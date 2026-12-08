@@ -1,0 +1,249 @@
+{
+  "schema": "admittance-integration-v1",
+  "model_path": "current-model.urdf",
+  "arms": {
+    "right": {
+      "base_frame": "arm_carriage",
+      "calibration_id": "sha256:4d03485a1b13c8ec46b485027444b4b009e1b6e1329c8bc9082b590821351f09",
+      "payload_id": "none@sha256:b9f78877a1fe975369d3244175687ed1f1bbb8f302e48783d39b66b053b11eb5",
+      "joint_margin_rad": 0.05,
+      "joint_velocity_limits": [
+        0.6544984694978736,
+        0.6544984694978736,
+        0.6544984694978736,
+        0.8744099552491591,
+        1.5707963267948963,
+        1.5707963267948963,
+        1.5707963267948963
+      ],
+      "prediction_horizon_s": 0.02,
+      "max_source_age_s": 0.1,
+      "max_sample_dt_s": 0.15,
+      "admittance": {
+        "mass": [
+          2.0,
+          2.0,
+          2.0,
+          0.2,
+          0.2,
+          0.2
+        ],
+        "damping": [
+          500.0,
+          500.0,
+          500.0,
+          30.0,
+          30.0,
+          30.0
+        ],
+        "stiffness": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "deadband": [
+          3.0,
+          3.0,
+          3.0,
+          0.45,
+          0.45,
+          0.45
+        ],
+        "max_wrench": [
+          35.0,
+          35.0,
+          35.0,
+          12.0,
+          12.0,
+          12.0
+        ],
+        "max_twist": [
+          1.0519768988433422,
+          1.0603771485369582,
+          1.5618544753012744,
+          2.729357876549325,
+          4.238632892220167,
+          3.5437702871673427
+        ],
+        "enabled_axes": [
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "filter_hz": 15.0,
+        "dls_damping": 0.015,
+        "minimum_sigma": 0.001,
+        "max_state_displacement": [
+          0.1,
+          0.1,
+          0.1,
+          0.5,
+          0.5,
+          0.5
+        ]
+      },
+      "arm": "right",
+      "model_sha256": "ae1a1b2d5ffe8cda786423578027e8f63dcfbcadc7d8cfdcc36235ad24d667a0",
+      "tcp_frame": "right_tool0",
+      "sensor_frame": "right_ft_sensor_link",
+      "joint_names": [
+        "right_joint1",
+        "right_joint2",
+        "right_joint3",
+        "right_joint4",
+        "right_joint5",
+        "right_joint6",
+        "right_joint7"
+      ],
+      "rpz_parameters": {
+        "update_period_ms": 20,
+        "queue_depth": 32,
+        "wrench_topic": "/la77_rpz_direct/right/channels/right/external_wrench",
+        "pose_topic": "/rpz/right/actual_cup_pose",
+        "input_frame": "right_ft_sensor_link",
+        "cup_frame": "rpz_right_b8_cup",
+        "reference_frame": "arm_carriage",
+        "r_sc_m": [
+          0.0,
+          0.0,
+          0.1427000000000231
+        ],
+        "q_c_s_xyzw": [
+          0.0,
+          0.0,
+          0.7071067811865475,
+          0.7071067811865476
+        ],
+        "input_timeout_ms": 750.0,
+        "pose_sync_tolerance_ms": 150.0,
+        "command_ttl_ms": 100.0,
+        "forward": {
+          "enabled": true,
+          "axis_reference": [
+            1.0,
+            0.0,
+            0.0
+          ],
+          "up_reference": [
+            0.0,
+            -4.6410206467124975e-08,
+            -0.9999999999999991
+          ],
+          "force_sign": -1.0,
+          "target_force_n": 15.3,
+          "force_deadband_n": 3.0,
+          "aligned_force_error_n": 4.0,
+          "force_limit_n": 35.0,
+          "gain_m_per_n_s": 0.002,
+          "max_speed_mps": 0.01,
+          "max_acceleration_mps2": 0.5,
+          "max_step_m": 0.0002,
+          "max_cumulative_m": 0.1,
+          "max_offset_m": 0.1,
+          "aligned_speed_mps": 0.001
+        },
+        "policy": {
+          "gain_roll": 0.03333333333333333,
+          "gain_pitch": 0.03333333333333333,
+          "moment_deadband_roll": 0.45,
+          "moment_deadband_pitch": 0.45,
+          "axial_force_sign": -1.0,
+          "contact_force_on": 10.0,
+          "contact_force_off": 3.0,
+          "axial_force_min": 11.3,
+          "axial_force_max": 19.3,
+          "axial_force_limit": 35.0,
+          "lateral_force_max": 35.0,
+          "moment_norm_max": 12.0,
+          "aligned_moment_roll": 0.5,
+          "aligned_moment_pitch": 0.5,
+          "aligned_angular_speed": 0.0017453292519943296,
+          "stable_duration_s": 0.2,
+          "contact_loss_timeout_s": 0.2,
+          "operation_timeout_s": 120.0,
+          "max_dt_s": 0.15,
+          "wrench_lowpass_hz": 15.0,
+          "max_angular_speed": 0.017453292519943295,
+          "max_angular_acceleration": 0.8726646259971648,
+          "max_step_angle": 0.00034906585039886593,
+          "max_cumulative_angle": 0.2617993877991494
+        },
+        "pose_publish_hz": 50.0
+      }
+    }
+  },
+  "feedback_topic": "/la77_dual/retest/rt_feedback_1khz",
+  "model_topic": "/robot_description",
+  "pairing_capacity": 128,
+  "quality_timeout_s": 1.0,
+  "status_period_s": 0.02,
+  "inputs": {
+    "right": {
+      "net_wrench": "/la77_rpz_direct/right/channels/right/external_wrench",
+      "diagnostics": "/la77_rpz_direct/right/diagnostics",
+      "sensor_name": "right_wrist_force_sensor"
+    }
+  },
+  "suggestion_topics": {
+    "right": "/rpz_stream_adapter/right/suggestion"
+  },
+  "execution": {
+    "enabled": true,
+    "arm_config": "@ROBOT_HOME@/Robot_sev/runtime/la77-admittance-chain-20261205/config/arm.yaml",
+    "jog_config": "@ROBOT_HOME@/Robot_sev/runtime/la77-admittance-chain-20261205/config/jog.yaml",
+    "joint_state_topic": "/joint_states",
+    "unused_pose_store": "@ROBOT_HOME@/Robot_sev/runtime/la77-admittance-chain-20261205/unused-poses.json"
+  },
+  "stream": {
+    "response_s": 0.02,
+    "pose_gain": [
+      2.0,
+      2.0,
+      2.0,
+      2.0,
+      2.0,
+      2.0
+    ],
+    "max_twist": [
+      0.02,
+      0.02,
+      0.02,
+      0.05235987755982989,
+      0.05235987755982989,
+      0.017453292519943295
+    ],
+    "period_s": 0.03,
+    "stop_timeout_s": 3.0,
+    "initial_lead_s": 0.18,
+    "spacing_s": 0.02,
+    "replace_lead_s": 0.16,
+    "horizon_s": 0.16,
+    "anchor_joint_tolerance": [
+      0.08,
+      0.08,
+      0.08,
+      0.08,
+      0.08,
+      0.08,
+      0.08
+    ]
+  },
+  "finite": {
+    "enabled": false,
+    "action": "/cartesian_motion/move",
+    "linear_speed_cap_mps": 0.01,
+    "angular_speed_cap_degps": 3.0
+  },
+  "purpose": "RPZ pressure damper -> exact-source measured-joint DLS -> existing Cartesian stream; explicit input switch",
+  "input_switch": {
+    "enabled_on_start": false,
+    "state_topic": "/rpz_stream_adapter/input_state"
+  },
+  "auto_start_from_input_switch": true
+}

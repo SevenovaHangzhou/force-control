@@ -1,0 +1,19 @@
+cartesian_admittance_stream:
+  ros__parameters:
+    config: @ROBOT_HOME@/Robot_sev/runtime/la77-rpz-v2-test/active-model/pipeline-r2-left-30.json
+cartesian_motion:
+  ros__parameters:
+    arm_config: @ROBOT_HOME@/Robot_sev/runtime/la77-cartesian-motion-20261205-r2/config/arm.yaml
+    default_angular_velocity: 3.0
+    default_v: 0.01
+    jog_config: @ROBOT_HOME@/Robot_sev/runtime/la77-cartesian-motion-20261205-r2/config/jog.yaml
+    joint_state_topic: /joint_states
+    max_angular_velocity: 5.0
+    max_v: 0.05
+    orientation_tolerance_deg: 0.5
+    position_tolerance_m: 0.001
+    stop_timeout_s: 3.0
+rpz_stream_adapter:
+  ros__parameters:
+    config: @ROBOT_HOME@/Robot_sev/runtime/la77-rpz-v2-test/active-model/pipeline-r2-left-30.json
+    rpz_config: @ROBOT_HOME@/Robot_sev/runtime/la77-rpz-v2-test/runtime/la77-rpz-direct.GPHEwAB5/left-r2-30.yaml

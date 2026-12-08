@@ -1,0 +1,83 @@
+/**:
+  ros__parameters:
+    update_period_ms: 20
+    queue_depth: 256
+    wrench_topic: /la77_rpz_direct/left/channels/left/external_wrench
+    pose_topic: /rpz/left/actual_cup_pose
+    input_frame: left_ft_sensor_link
+    cup_frame: rpz_left_a10_cup
+    reference_frame: arm_carriage
+    r_sc_m:
+    - 0.0
+    - 0.0
+    - 0.1427000000000231
+    q_c_s_xyzw:
+    - 0.0
+    - 0.0
+    - 0.7071067811865475
+    - 0.7071067811865476
+    tare:
+      duration_s: 0.2
+      force_std_n: 0.5
+      moment_std_nm: 0.05
+      force_limit_n: 5.0
+      sliding: true
+    valve:
+      max_forward_m: 0.01
+      tension_limit_n: 0.0
+    input_timeout_ms: 100.0
+    pose_sync_tolerance_ms: 100.0
+    command_ttl_ms: 100.0
+    forward:
+      enabled: true
+      axis_reference:
+      - 1.0
+      - 0.0
+      - 0.0
+      up_reference:
+      - 0.0
+      - -4.6410206467124975e-08
+      - -0.9999999999999991
+      force_sign: -1.0
+      target_force_n: 15.3
+      force_deadband_n: 0.2
+      aligned_force_error_n: 0.6
+      force_limit_n: 35.0
+      gain_m_per_n_s: 0.002
+      max_speed_mps: 0.02
+      max_acceleration_mps2: 0.1
+      max_step_m: 0.0004
+      max_cumulative_m: 0.03
+      max_offset_m: 0.03
+      aligned_speed_mps: 0.001
+      stop_on_stable_force: true
+      approach_offset_limit_m: 0.06
+      continuous_search: true
+      cumulative_from_feedback: true
+    policy:
+      gain_roll: 0.03333333333333333
+      gain_pitch: 0.03333333333333333
+      moment_deadband_roll: 0.45
+      moment_deadband_pitch: 0.45
+      axial_force_sign: -1.0
+      contact_force_on: 10.0
+      contact_force_off: 2.0
+      axial_force_min: 13.0
+      axial_force_max: 17.0
+      axial_force_limit: 35.0
+      lateral_force_max: 35.0
+      moment_norm_max: 12.0
+      aligned_moment_roll: 0.5
+      aligned_moment_pitch: 0.5
+      aligned_angular_speed: 0.0017453292519943296
+      stable_duration_s: 0.3
+      contact_loss_timeout_s: 0.2
+      operation_timeout_s: 120.0
+      max_dt_s: 0.15
+      wrench_lowpass_hz: 15.0
+      max_angular_speed: 0.017453292519943295
+      max_angular_acceleration: 0.8726646259971648
+      max_step_angle: 0.00034906585039886593
+      max_cumulative_angle: 0.2617993877991494
+      seat_average_window_s: 0.2
+    pose_publish_hz: 50.0

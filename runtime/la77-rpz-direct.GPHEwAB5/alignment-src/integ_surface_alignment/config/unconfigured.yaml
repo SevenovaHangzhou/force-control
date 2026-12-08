@@ -1,0 +1,65 @@
+# Intentionally incomplete. Physical parameters require commissioning evidence.
+# This starts the process; configure must reject this template until filled.
+/**:
+  ros__parameters:
+    update_period_ms: 20
+    queue_depth: 8
+    wrench_topic: ""
+    pose_topic: ""
+    input_frame: ""
+    cup_frame: ""
+    reference_frame: ""
+    # Wrong-size typed placeholders: replace with reviewed 3-vector / 4-quaternion.
+    # Humble cannot load an untyped empty array from a parameter file.
+    r_sc_m: [0.0]
+    q_c_s_xyzw: [0.0]
+    input_timeout_ms: 0.0
+    pose_sync_tolerance_ms: 0.0
+    command_ttl_ms: 0.0
+
+    # Optional robot-heading pressure regulation. Physical fields must be supplied explicitly.
+    # Both vectors use reference_frame, which must be explicitly bound to the stationary robot body.
+    # No assumed +X/+Z axis, and no physical defaults. These placeholders are invalid if enabled.
+    forward:
+      enabled: false
+      axis_reference: [0.0]           # Unit vector towards the robot front, not cup-local Z
+      up_reference: [0.0]             # Reviewed unit normal to the horizontal plane
+      force_sign: 0.0                 # +/-1; positive projected force means compression
+      target_force_n: 0.0
+      force_deadband_n: 0.0
+      aligned_force_error_n: 0.0       # Completion band >= force_deadband_n
+      force_limit_n: 0.0
+      gain_m_per_n_s: 0.0             # Signed m/(N*s); verify physical response direction
+      max_speed_mps: 0.0
+      max_acceleration_mps2: 0.0
+      max_step_m: 0.0
+      max_cumulative_m: 0.0           # Absolute suggested path budget; never refunded
+      max_offset_m: 0.0               # Measured and proposed distance from session origin
+      aligned_speed_mps: 0.0
+
+    # All zeros below are invalid placeholders, not commissioning defaults.
+    policy:
+      gain_roll: 0.0                    # Signed rad / (s * N * m)
+      gain_pitch: 0.0                   # Signed rad / (s * N * m)
+      moment_deadband_roll: 0.0         # N*m
+      moment_deadband_pitch: 0.0        # N*m
+      axial_force_sign: 0.0             # Must be +1.0 or -1.0; compression is positive
+      contact_force_on: 0.0             # N; enter contact
+      contact_force_off: 0.0            # N; leave contact, below contact_force_on
+      axial_force_min: 0.0              # N; alignment completion lower bound
+      axial_force_max: 0.0              # N; alignment completion upper bound
+      axial_force_limit: 0.0            # N; absolute compression/tension protection
+      lateral_force_max: 0.0            # N; hypot(Fx,Fy)
+      moment_norm_max: 0.0              # N*m; norm(Mx,My,Mz)
+      aligned_moment_roll: 0.0          # N*m
+      aligned_moment_pitch: 0.0         # N*m
+      aligned_angular_speed: 0.0        # rad/s; generated correction speed
+      stable_duration_s: 0.0            # s
+      contact_loss_timeout_s: 0.0        # s
+      operation_timeout_s: 0.0          # s; whole alignment session
+      max_dt_s: 0.0                     # s; maximum processing interval
+      wrench_lowpass_hz: 0.0            # Hz
+      max_angular_speed: 0.0            # rad/s; combined Roll/Pitch
+      max_angular_acceleration: 0.0     # rad/s^2; combined Roll/Pitch
+      max_step_angle: 0.0               # rad; combined single increment
+      max_cumulative_angle: 0.0         # rad; path budget and angle from initial pose

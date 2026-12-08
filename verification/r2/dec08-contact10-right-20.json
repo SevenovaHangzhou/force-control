@@ -1,0 +1,1 @@
+{"total_s": 3.378, "stages": {"SEARCHING": 0.002, "ALIGNING": 2.718, "ALIGNED_CANDIDATE": 3.378}, "tare_source": "sliding", "tare_latency_ms": "0.022358", "force_n": "13.019270", "reason": "STABLE_FORCE_OUTPUT_STOPPED"}

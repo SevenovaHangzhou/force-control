@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Publish the measured cup pose from robot TF; never uses a commanded pose."""
+import math
+import rclpy
+from rclpy.node import Node
+from rclpy.time import Time
+from rclpy.qos import qos_profile_sensor_data
+from geometry_msgs.msg import PoseStamped
+from tf2_ros import Buffer, TransformListener, TransformException
+
+
+class ActualCupPose(Node):
+    def __init__(self):
+        super().__init__('actual_cup_pose')
+        self.reference = self.declare_parameter('reference_frame', '').value
+        self.cup = self.declare_parameter('cup_frame', '').value
+        topic = self.declare_parameter('pose_topic', '').value
+        age = self.declare_parameter('input_timeout_ms', 0.0).value
+        rate = self.declare_parameter('pose_publish_hz', 50.0).value
+        if (not all((self.reference, self.cup, topic)) or self.reference == self.cup or
+                any('TBD' in x for x in (self.reference, self.cup, topic)) or
+                not math.isfinite(age) or age <= 0 or not math.isfinite(rate) or rate <= 0):
+            raise ValueError('Explicit frames, pose topic and positive input_timeout_ms are required')
+        self.max_age_ns = round(age * 1e6)
+        self.last_stamp = None
+        self.buffer = Buffer()
+        self.listener = TransformListener(self.buffer, self)
+        self.publisher = self.create_publisher(PoseStamped, topic, qos_profile_sensor_data)
+        self.create_timer(1.0 / rate, self.update)
+
+    def update(self):
+        try:
+            tf = self.buffer.lookup_transform(self.reference, self.cup, Time())
+        except TransformException:
+            return
+        stamp = Time.from_msg(tf.header.stamp).nanoseconds
+        if stamp <= 0 or stamp == self.last_stamp or not 0 <= self.get_clock().now().nanoseconds - stamp <= self.max_age_ns:
+            return
+        self.last_stamp = stamp
+        pose = PoseStamped()
+        pose.header = tf.header
+        pose.header.frame_id = self.reference
+        pose.pose.position.x = tf.transform.translation.x
+        pose.pose.position.y = tf.transform.translation.y
+        pose.pose.position.z = tf.transform.translation.z
+        pose.pose.orientation = tf.transform.rotation
+        self.publisher.publish(pose)
+
+
+def main():
+    rclpy.init()
+    node = None
+    try:
+        node = ActualCupPose()
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if node is not None:
+            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
