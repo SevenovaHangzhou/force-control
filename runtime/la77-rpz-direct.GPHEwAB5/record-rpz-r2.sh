@@ -5,6 +5,13 @@ root="$runtime/la77-rpz-direct.GPHEwAB5"
 source "$runtime/la77-admittance-chain-20261205/env.sh"
 if [[ ${1:-} == --isolated-check ]]; then
   export ROS_DOMAIN_ID=232 ROS_LOCALHOST_ONLY=1
+  shift
+fi
+extra_topics=()
+if [[ ${1:-} == --dual ]]; then
+  extra_topics=(/motion/rpz/precontact_reached /motion/rpz/end /motion/rpz/status
+                /rpz_dual_left_adapter/input_state /rpz_dual_right_adapter/input_state
+                /rpz_dual_left_adapter/left/suggestion /rpz_dual_right_adapter/right/suggestion)
 fi
 run=$(mktemp -d "$root/rpz-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
 date -u +%FT%T.%NZ > "$run/started-utc.txt"
@@ -16,6 +23,7 @@ for side in left right; do
     topics+=("$prefix/status" "$prefix/delta_rpy" "$prefix/delta_translation_preview" "$prefix/target_pose_preview" "/$ns/$side/actual_cup_pose")
   done
 done
+topics+=("${extra_topics[@]}")
 printf '%s\n' "${topics[@]}" > "$run/topics.txt"
 printf 'RPZ recording: %s\n' "$run"
 for topic in "${topics[@]}"; do

@@ -36,6 +36,7 @@ class RPZBridge(AdmittanceNode):
         assert self.cores[self.side].age*1000<=self.rpz['command_ttl_ms']
         assert self.switch_managed and not self.input_enabled,'Adapter must start disabled'
         self.rpz_node = self.declare_parameter('rpz_node', '/rpz/right/alignment').value.rstrip('/')
+        self.dual_hold = self.declare_parameter('dual_hold', False).value
         self._subs.append(self.create_subscription(DiagnosticArray, self.rpz_node + '/status', self.on_rpz, 10))
 
     def close_input(self,reason):
@@ -49,7 +50,7 @@ class RPZBridge(AdmittanceNode):
         if request.data:
             try:
                 if self.last_rpz is None:raise ValueError('NO_RPZ_INPUT')
-                demand(self.last_rpz,self.get_clock().now().nanoseconds,self.rpz)
+                demand(self.last_rpz,self.get_clock().now().nanoseconds,self.rpz,dual_hold=self.dual_hold)
             except (ValueError,KeyError) as exc:
                 response.success=False;response.message=str(exc);return response
         response=super().on_input_switch(request,response)
@@ -66,7 +67,7 @@ class RPZBridge(AdmittanceNode):
             if not 0<=now-ns(msg.header.stamp)<self.rpz['command_ttl_ms']*1e6:raise ValueError('RPZ_STATUS_EXPIRED')
             values={v.key:v.value for v in status.values};self.last_rpz=values
             if not self.input_enabled:return
-            if (values['phase'] == 'ALIGNED_CANDIDATE' and
+            if (not self.dual_hold and values['phase'] == 'ALIGNED_CANDIDATE' and
                     values['reason'] == 'STABLE_FORCE_OUTPUT_STOPPED' and
                     int(values['session']) == self.bound_rpz):
                 self.get_logger().info('Stable 15.3 N reached; closing RPZ input and requesting stream stop')
@@ -74,7 +75,7 @@ class RPZBridge(AdmittanceNode):
                 return
             # No new result in this timer cycle. Existing target retains its own expiry.
             if values['reason']=='WAIT_NEW_SAMPLE':return
-            stamp,session,_,_=demand(values,now,self.rpz)
+            stamp,session,_,_=demand(values,now,self.rpz,dual_hold=self.dual_hold)
             if self.bound_rpz is None:self.bound_rpz=session
             if self.bound_rpz!=session:raise ValueError('RPZ_SESSION_CHANGED')
             if stamp<=self.last_source.get(self.side,0):return
@@ -111,7 +112,7 @@ class RPZBridge(AdmittanceNode):
             if not np.isfinite(counter) or int(counter)!=counter:raise ValueError('BAD_SAMPLE_COUNTER')
             f,t=msg.wrench.force,msg.wrench.torque
             result=project(core,self.rpz,values,[rows[n]['position'] for n in core.chain.names],
-                           [f.x,f.y,f.z,t.x,t.y,t.z],int(counter),now)
+                           [f.x,f.y,f.z,t.x,t.y,t.z],int(counter),now,dual_hold=self.dual_hold)
             self.outputs[side].publish(CartesianSuggestion(**asdict(result)))
             self.computed[side]+=1;self.last_source[side]=stamp;self.last_reason[side]='VALID'
         except (ValueError,KeyError,RuntimeError) as exc:self.invalidate(side,str(exc))

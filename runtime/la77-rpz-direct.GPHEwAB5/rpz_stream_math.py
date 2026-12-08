@@ -11,7 +11,7 @@ from admittance_pipeline.core import Result, array
 from admittance_pipeline.contracts import validate
 
 
-def demand(values, now_ns, params):
+def demand(values, now_ns, params, *, dual_hold=False):
     stamp = int(values['source_stamp_ns'])
     session = int(values['session'])
     if session <= 0 or stamp <= 0 or not 0 <= now_ns - stamp < round(params['command_ttl_ms']*1e6):
@@ -19,6 +19,8 @@ def demand(values, now_ns, params):
     if values['pose_synchronized'] != 'true' or abs(stamp-int(values['pose_stamp_ns'])) > params['pose_sync_tolerance_ms']*1e6:
         raise ValueError('RPZ_POSE_UNSYNCHRONIZED')
     phase, reason = values['phase'], values['reason']
+    if dual_hold and phase == 'ALIGNED_CANDIDATE' and reason == 'STABLE_FORCE_OUTPUT_STOPPED':
+        return stamp, session, 0., np.zeros(3)
     if (reason == 'VALVE_HOLD' and phase == 'ALIGNING'
             and values.get('valve_notified') == 'true' and values.get('valve_hold') == 'true'
             and values.get('output_valid') == 'true'
@@ -53,8 +55,8 @@ def demand(values, now_ns, params):
     return stamp, session, float(np.clip(linear,-linear_cap,linear_cap)), omega
 
 
-def project(core, params, values, q, wrench, counter, now_ns):
-    stamp, _, linear, omega_cup = demand(values, now_ns, params)
+def project(core, params, values, q, wrench, counter, now_ns, *, dual_hold=False):
+    stamp, _, linear, omega_cup = demand(values, now_ns, params, dual_hold=dual_hold)
     if core.cfg['base_frame'] != params['reference_frame'] or core.cfg['sensor_frame'] != params['input_frame']:
         raise ValueError('RPZ_FRAME_MISMATCH')
     if not isinstance(counter,int) or not 0<=counter<=0xffffffff:
