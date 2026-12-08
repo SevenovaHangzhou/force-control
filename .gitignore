@@ -1,8 +1,26 @@
+# Python caches
 __pycache__/
 *.py[cod]
+.pytest_cache/
+
+# ROS 2 build and recording output
+build/
+build-output/
+install/
+log/
 *.db3
+*.db3-wal
+*.db3-shm
+*.mcap
+rosbag2_*/
 *.log
 *.lock
+
+# Local deployment files
 .env
-build/
-install/
+/active-model/current-model.urdf
+/active-model/pipeline-r2-*.json
+/active-model/stream-r2-*.yaml
+
+# Raw results from the isolated contact timing test
+/verification/r2/dec??-contact*.json
