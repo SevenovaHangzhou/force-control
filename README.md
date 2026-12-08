@@ -2,7 +2,7 @@
 
 ## 当前版本
 
-三代机 LA77 RPZ 2.0 r2，2026-12-08。左右臂各自选择 20 或 30 mm/s 配置，一次使用一侧，共用 Rolling 写入方。首触恢复为 **10 N 连续两个更新周期**。前探期间采用 **60 mm** 搜索预算，首次检测到 10 N 的实测位置作为 **30 mm** 贴合行程的基准。贴合目标 **15.3 N**，使用 **200 ms** 均值进入 **13–17 N** 作为完成条件。Rolling 保持确认预算为 **3 s**。测试时气泵和阀由现场操作，正式运控接入时泵阀、真空及起吊由运控负责。
+三代机 LA77 RPZ 2.0 r2，2026-12-08。左右臂各自选择 20 或 30 mm/s 配置，一次使用一侧，共用 Rolling 写入方。轴向恒压和 Roll/Pitch 直接使用当前去皮样本（低通参数为 0 Hz）。首触为 **10 N 连续两个更新周期**。前探期间采用 **60 mm** 搜索预算，首次检测到 10 N 的实测位置作为 **30 mm** 贴合行程的基准。贴合目标 **15.3 N**，使用 **200 ms** 均值进入 **13–17 N** 作为完成条件。Rolling 保持确认预算为 **3 s**。测试时气泵和阀由现场操作，正式运控接入时泵阀、真空及起吊由运控负责。
 
 ```mermaid
 flowchart TD
@@ -26,7 +26,7 @@ flowchart TD
 | 选臂和启动 | `prepare-right-rpz-r2.sh`、`prepare-left-rpz-r2.sh`、`run-right-rpz-r2.sh`、`run-left-rpz-r2.sh` | 校验侧别、速度档、执行桥配置和运行锁。左右臂共享一段式控制代码 |
 | 节点与生命周期 | `start-right-rpz-15p3.sh`、`left-a10.launch.py`、`check-left-net.py`、`check-right-net.py` | 复用或发现净力节点，启动录制和贴合节点。左臂加载 A10 吸盘位姿 |
 | 业务编排 | `right-rpz-r2.py` | 共用分臂编排。接收预接触、吸附成功和停止 Topic，连接执行桥并回报会话状态 |
-| 去皮、首触和贴合 | `alignment-src/integ_surface_alignment/src/node.cpp`、`core.cpp`、`config.cpp` | 对齐净力和位姿，计算吸盘轴向力、滑动去皮、15 Hz 低通、首触、恒压及 Roll/Pitch，状态和事件经 ROS 2 发布 |
+| 去皮、首触和贴合 | `alignment-src/integ_surface_alignment/src/node.cpp`、`core.cpp`、`config.cpp` | 对齐净力和位姿，计算吸盘轴向力、滑动去皮、首触、恒压及 Roll/Pitch，状态和事件经 ROS 2 发布 |
 | 速度到轨迹 | `rpz_stream_bridge.py`、`rpz_stream_math.py` | 按力样本时间戳匹配实际关节反馈，计算轴向修正及吸盘姿态修正对应的关节建议 |
 | Rolling 连续执行 | `python-overlay/admittance_pipeline/` 与 `python-overlay/robot_cartesian_motion/` | 保留单写入方。处理建议时效、预测窗口、制动尾段和停稳 |
 | 录包 | `record-rpz-r2.sh` | 保存力、位姿、建议、目标批次、回执、电控状态和真空压力话题 |

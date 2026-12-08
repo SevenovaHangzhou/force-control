@@ -78,6 +78,19 @@ TEST(Rpz, PressureBelowAndAboveTargetDriveOppositeDirections)
   Trial t(p); t.contact(); EXPECT_LT(t.tick(3).delta_forward_m, 0);
 }
 
+TEST(Rpz, ZeroCutoffUsesCurrentPressureAndMoment)
+{
+  auto p = parameters();
+  p.wrench_lowpass_hz = 0.0;
+  Trial t(p);
+  t.contact();
+  const auto rising_pressure = t.tick(7, 1);
+  EXPECT_DOUBLE_EQ(rising_pressure.forward_force_n, 7);
+  EXPECT_LT(rising_pressure.delta_forward_m, 0);
+  EXPECT_GT(rising_pressure.delta_rpy[0], 0);
+  EXPECT_DOUBLE_EQ(t.tick(3, -1).forward_force_n, 3);
+}
+
 TEST(Rpz, CandidateResumesPressureRegulationAfterLoadChanges)
 {
   Trial t; t.contact();

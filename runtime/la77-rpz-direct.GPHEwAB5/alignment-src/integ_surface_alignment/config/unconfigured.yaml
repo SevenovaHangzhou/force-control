@@ -58,7 +58,7 @@
       contact_loss_timeout_s: 0.0        # s
       operation_timeout_s: 0.0          # s; whole alignment session
       max_dt_s: 0.0                     # s; maximum processing interval
-      wrench_lowpass_hz: 0.0            # Hz
+      wrench_lowpass_hz: 0.0            # Hz, zero uses the current sample directly
       max_angular_speed: 0.0            # rad/s; combined Roll/Pitch
       max_angular_acceleration: 0.0     # rad/s^2; combined Roll/Pitch
       max_step_angle: 0.0               # rad; combined single increment

@@ -72,6 +72,9 @@ std::string validate_params(const Params & p)
   if (p.axial_force_sign != 1.0 && p.axial_force_sign != -1.0) {
     return "axial_force_sign must be +1 or -1";
   }
+  if (!std::isfinite(p.wrench_lowpass_hz) || p.wrench_lowpass_hz < 0.0) {
+    return "wrench_lowpass_hz must be finite and nonnegative";
+  }
   const std::pair<const char *, double> positive_values[] = {
     {"moment_deadband_roll", p.moment_deadband_roll},
     {"moment_deadband_pitch", p.moment_deadband_pitch},
@@ -85,7 +88,6 @@ std::string validate_params(const Params & p)
     {"stable_duration_s", p.stable_duration_s},
     {"contact_loss_timeout_s", p.contact_loss_timeout_s},
     {"operation_timeout_s", p.operation_timeout_s}, {"max_dt_s", p.max_dt_s},
-    {"wrench_lowpass_hz", p.wrench_lowpass_hz},
     {"max_angular_speed", p.max_angular_speed},
     {"max_angular_acceleration", p.max_angular_acceleration},
     {"max_step_angle", p.max_step_angle}, {"max_cumulative_angle", p.max_cumulative_angle}};
@@ -326,16 +328,18 @@ Result Core::step(const Input & input)
   last_input_at_ = input.now;
   const bool force_only_stop = params_.forward.enabled && params_.forward.stop_on_stable_force;
   const double axial_compression = params_.axial_force_sign * w[2];
-  const double alpha = -std::expm1(-2.0 * std::acos(-1.0) * params_.wrench_lowpass_hz * input.dt);
+  const bool apply_lowpass = filter_ready_ && params_.wrench_lowpass_hz > 0.0;
+  const double alpha = apply_lowpass ?
+    -std::expm1(-2.0 * std::acos(-1.0) * params_.wrench_lowpass_hz * input.dt) : 0.0;
   if (params_.forward.enabled) {
     const double pressure = force_only_stop ? axial_compression : input.forward_force_n;
-    filtered_forward_ = filter_ready_ ? filtered_forward_ + alpha *
+    filtered_forward_ = apply_lowpass ? filtered_forward_ + alpha *
       (pressure - filtered_forward_) : pressure;
     result_.forward_force_n = filtered_forward_;
     result_.forward_error_n = params_.forward.target_force_n - filtered_forward_;
   }
   for (std::size_t i = 0; i < filtered_.size(); ++i) {
-    filtered_[i] = filter_ready_ ? filtered_[i] + alpha * (w[i] - filtered_[i]) : w[i];
+    filtered_[i] = apply_lowpass ? filtered_[i] + alpha * (w[i] - filtered_[i]) : w[i];
   }
   filter_ready_ = true;
   const double axial = params_.axial_force_sign * filtered_[2];

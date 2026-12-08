@@ -59,6 +59,8 @@ WrenchStamped 本身没有标定资格字段，资格失效的原子联锁需由
 
 设固定机体朝向单位轴为 a，实际吸盘姿态为 R，则：
 
+RPZ r2 的 `policy.wrench_lowpass_hz=0.0`，公式中的 `lowpass(x)` 直接返回当前样本 `x`。
+
 ```text
 F_forward = forward.force_sign * dot(a, R * F_C)
 e = target_force_n - lowpass(F_forward)

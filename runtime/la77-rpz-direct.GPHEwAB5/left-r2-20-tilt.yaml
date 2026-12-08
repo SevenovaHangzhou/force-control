@@ -75,7 +75,7 @@
       contact_loss_timeout_s: 0.2
       operation_timeout_s: 120.0
       max_dt_s: 0.15
-      wrench_lowpass_hz: 15.0
+      wrench_lowpass_hz: 0.0
       max_angular_speed: 0.05235987755982989
       max_angular_acceleration: 0.8726646259971648
       max_step_angle: 0.0010471975511965978
