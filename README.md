@@ -10,6 +10,7 @@
 | [r2.2](docs/versions/r2.2.md) | 接入双臂联合执行器和联合停稳回执 |
 | [r2.1](docs/versions/r2.1.md) | 停用 15 Hz 低通并完成工控机验证 |
 | [r2.0](docs/versions/r2.0.md) | 固化分臂连续前探和贴合基线 |
+| [1.0](docs/versions/1.0.md) | 右臂实机基线，验证首触制动、RPZ 贴合和停稳保持 |
 
 各版本的改动动机、验证结果和源码差异见 [版本记录](CHANGELOG.md)。
 
