@@ -1,5 +1,6 @@
 """Constrained 14-axis approach, unilateral braking and fixed hold on a synthetic model."""
 import numpy as np
+from time import perf_counter_ns
 import xml.etree.ElementTree as ET
 from types import SimpleNamespace
 from scipy.spatial.transform import Rotation
@@ -67,3 +68,13 @@ for knot in held[-4:]:
     assert np.max(np.abs(knot.q[left] - held[-1].q[left])) < 1e-8
 assert np.max(np.abs(held[-1].q[right] - anchor.q[right])) > 1e-6
 print("PASS real Mink 14-axis path, left braking and fixed hold while right keeps tracking")
+
+durations = []
+times = [held[-1].time_ns + step*i for i in range(1, 9)]
+for _ in range(100):
+    start = perf_counter_ns()
+    trajectory = source.rollout(held[-1], times, np.zeros(6))
+    source.validate([held[-1], *trajectory])
+    durations.append((perf_counter_ns() - start) / 1e6)
+print("8-knot windows with collision checks, n=100, milliseconds")
+print(dict(zip(("min", "p50", "p95", "p99", "max"), np.percentile(durations, [0, 50, 95, 99, 100]).tolist())))

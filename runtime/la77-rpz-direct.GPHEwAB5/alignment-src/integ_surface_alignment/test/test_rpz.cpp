@@ -91,6 +91,79 @@ TEST(Rpz, ZeroCutoffUsesCurrentPressureAndMoment)
   EXPECT_DOUBLE_EQ(t.tick(3, -1).forward_force_n, 3);
 }
 
+TEST(Rpz, HoldWindowMustContainEntryAndStayWithinProtection)
+{
+  auto p = parameters();
+  p.forward.stop_on_stable_force = true;
+  p.seat_average_window_s = 0.2;
+  p.seat_hold_min_n = 1.5;
+  p.seat_hold_max_n = 9.0;
+  EXPECT_TRUE(sa::validate_params(p).empty()) << sa::validate_params(p);
+  p.seat_hold_min_n = 3.0;
+  EXPECT_FALSE(sa::validate_params(p).empty());
+  p.seat_hold_min_n = 1.0;
+  EXPECT_FALSE(sa::validate_params(p).empty());
+  p.seat_hold_min_n = 1.5;
+  p.seat_hold_max_n = 12.0;
+  EXPECT_FALSE(sa::validate_params(p).empty());
+}
+
+TEST(Rpz, NoBoxTrialHoldsNearLimitAndStillDetectsUnexpectedContact)
+{
+  auto p = parameters();
+  p.forward.continuous_search = true;
+  p.forward.hold_on_search_limit = true;
+  p.forward.expect_no_box = true;
+  p.forward.approach_offset_limit_m = 0.06;
+  p.forward.stop_on_stable_force = true;
+  p.wrench_lowpass_hz = 0.0;
+  Trial t(p);
+  t.position[0] = 0.05999;
+  EXPECT_EQ(t.tick(0, 0, 0).reason, "SEARCH_LIMIT_HOLD");
+  EXPECT_FALSE(t.core.result().emit);
+  EXPECT_EQ(t.tick(0, 0, 0).reason, "SEARCH_LIMIT_HOLD");
+  EXPECT_EQ(t.tick(3, 0, 3).phase, sa::Phase::WAIT_CONTACT);
+  EXPECT_EQ(t.tick(3, 0, 3).reason, "UNEXPECTED_CONTACT_IN_NO_BOX_TRIAL");
+
+  p.forward.expect_no_box = false;
+  Trial dual(p);
+  dual.position[0] = 0.05999;
+  EXPECT_EQ(dual.tick(0, 0, 0).reason, "SEARCH_LIMIT_HOLD");
+  p.forward.hold_on_search_limit = false;
+  Trial standard(p);
+  standard.position[0] = 0.05999;
+  EXPECT_EQ(standard.tick(0, 0, 0).reason, "BOX_NOT_FOUND");
+}
+
+TEST(Rpz, EntryWindowAndSuctionHoldPreserveForceProtection)
+{
+  auto p = parameters();
+  p.forward.continuous_search = true;
+  p.forward.hold_on_search_limit = true;
+  p.forward.approach_offset_limit_m = 0.06;
+  p.forward.stop_on_stable_force = true;
+  p.forward.force_limit_n = p.axial_force_limit = 35.;
+  p.forward.target_force_n = 15.3;
+  p.contact_force_on = 10.;
+  p.contact_force_off = 2.;
+  p.axial_force_min = 13.;
+  p.axial_force_max = 17.;
+  p.seat_hold_min_n = 11.;
+  p.seat_hold_max_n = 19.;
+  p.seat_average_window_s = 0.2;
+  p.wrench_lowpass_hz = 0.;
+  Trial t(p);
+  EXPECT_FALSE(t.core.confirm_suction_hold());
+  for (int i = 0; i < 40; ++i) {
+    t.tick(12.5, 0, 12.5);
+  }
+  EXPECT_EQ(t.core.result().phase, sa::Phase::ALIGNING);
+  ASSERT_TRUE(t.core.confirm_suction_hold());
+  EXPECT_EQ(t.tick(4., 0, 4.).reason, "SUCTION_HOLD");
+  EXPECT_FALSE(t.core.result().emit);
+  EXPECT_EQ(t.tick(36., 0, 36.).reason, "AXIAL_FORCE_LIMIT");
+}
+
 TEST(Rpz, CandidateResumesPressureRegulationAfterLoadChanges)
 {
   Trial t; t.contact();

@@ -13,6 +13,8 @@ struct ForwardParams
   bool stop_on_stable_force{false};
   bool cumulative_from_feedback{false};
   bool continuous_search{false};
+  bool hold_on_search_limit{false};  // Dual execution reserves stopping distance before the limit.
+  bool expect_no_box{false};
   bool pending_compensation{false};
   bool rotation_feedforward{false};
   double delay_estimate_s{0.25};

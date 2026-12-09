@@ -61,6 +61,8 @@ class DualStreamRunner(StreamRunner):
                 snapshot = self.gateway.sample()["rolling"]
                 stream.acknowledge(snapshot)
                 if stream.finished:
+                    report({"stage": "holding", "rolling_sequence": stream.sequence,
+                            "holding_stamp_ns": snapshot["ros_time_ns"]})
                     break
                 pair = get_pair()
                 if not cancel.is_set():
@@ -83,7 +85,9 @@ class DualStreamRunner(StreamRunner):
                 if stopping_since is not None and time.monotonic()-stopping_since > self.settings["stop_timeout_s"]:
                     raise ValueError("BRAKING_WINDOW_TIMEOUT")
                 finishing = cancel.is_set()
+                planning_started = time.monotonic_ns()
                 window = stream.propose(snapshot["ros_time_ns"], np.zeros(6), finishing=finishing)
+                planning_ms = (time.monotonic_ns() - planning_started) / 1e6 if window is not None else None
                 if window is not None:
                     now = self.gateway.sample()["rolling"]["ros_time_ns"]
                     if not finishing:
@@ -102,7 +106,7 @@ class DualStreamRunner(StreamRunner):
                         raise ValueError("PLANNING_TOO_LATE")
                     stream.sent(self.gateway.publish(window))
                 report({"stage": "stopping" if finishing else "tracking",
-                        "rolling_sequence": stream.sequence})
+                        "rolling_sequence": stream.sequence, "planning_ms": planning_ms})
                 if finishing:
                     time.sleep(self.settings["period_s"])
                 else:

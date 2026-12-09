@@ -64,6 +64,8 @@
       contact_force_off: 2.0
       axial_force_min: 13.0
       axial_force_max: 17.0
+      seat_hold_min_n: 11.0
+      seat_hold_max_n: 19.0
       axial_force_limit: 35.0
       lateral_force_max: 35.0
       moment_norm_max: 12.0

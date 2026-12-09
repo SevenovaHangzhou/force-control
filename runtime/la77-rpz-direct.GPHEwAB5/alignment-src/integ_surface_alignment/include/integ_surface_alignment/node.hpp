@@ -63,7 +63,7 @@ private:
   void confirm_contact_stop(Trigger::Response & response);
   void notify_valve(Trigger::Response & response);
   void stop(Trigger::Response & response);
-  void clear_session();
+  void clear_session(bool clear_metrics = true);
   void reset(Trigger::Response & response);
   std::array<double, 6> transformed_wrench() const;
   std::array<double, 6> corrected_wrench() const;
@@ -83,6 +83,9 @@ private:
   double tare_duration_s_{0.0}, tare_force_std_n_{0.5}, tare_moment_std_nm_{0.05};
   double tare_force_limit_n_{5.0}, valve_forward_m_{0.01}, valve_tension_n_{0.0};
   bool taring_{false}, tare_ready_{false}, valve_notified_{false}, in_window_{false};
+  bool in_hold_window_{false};
+  std::int64_t tare_ready_stamp_{0}, seated_stamp_{0};
+  std::optional<double> search_peak_n_, axial_peak_n_, seated_mean_n_, held_mean_min_n_, held_mean_max_n_;
   bool ended_{false};
   std::int64_t tare_last_stamp_{0};
   std::size_t tare_count_{0};
@@ -119,6 +122,7 @@ private:
   rclcpp_lifecycle::LifecyclePublisher<Pose>::SharedPtr target_preview_;
   rclcpp_lifecycle::LifecyclePublisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr status_;
   rclcpp::Service<Trigger>::SharedPtr start_service_, confirm_service_, stop_service_, reset_service_, valve_service_;
+  rclcpp::Service<Trigger>::SharedPtr suction_hold_service_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_guard_;
 };

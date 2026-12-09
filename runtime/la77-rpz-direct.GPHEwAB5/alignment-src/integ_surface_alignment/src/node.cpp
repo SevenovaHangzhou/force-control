@@ -57,6 +57,14 @@ SurfaceAlignmentNode::CallbackReturn SurfaceAlignmentNode::on_configure(const rc
       [this](const Trigger::Request::SharedPtr, Trigger::Response::SharedPtr response) {
         notify_valve(*response);
       });
+    if (policy_.forward.hold_on_search_limit) {
+      suction_hold_service_ = create_service<Trigger>("~/confirm_suction_hold",
+        [this](const Trigger::Request::SharedPtr, Trigger::Response::SharedPtr response) {
+          response->success = active_ && contact_wrench_stamp_ != 0 && input_error().empty() &&
+            core_->confirm_suction_hold();
+          response->message = response->success ? "SUCTION_HOLD" : "SUCTION_HOLD_REJECTED";
+        });
+    }
     start_service_ = create_service<Trigger>("~/start", [this](const Trigger::Request::SharedPtr,
         Trigger::Response::SharedPtr response) { start(*response); });
     confirm_service_ = create_service<Trigger>("~/confirm_contact_stop", [this](const Trigger::Request::SharedPtr,
@@ -146,6 +154,7 @@ void SurfaceAlignmentNode::release_resources()
   timer_.reset();
   start_service_.reset(); confirm_service_.reset(); stop_service_.reset(); reset_service_.reset();
   valve_service_.reset(); event_.reset();
+  suction_hold_service_.reset();
   wrench_subscription_.reset(); pose_subscription_.reset();
   output_.reset(); status_.reset(); core_.reset();
   translation_preview_.reset(); target_preview_.reset();
@@ -163,7 +172,7 @@ void SurfaceAlignmentNode::fail(const std::string & reason)
   if (core_ && core_->result().phase != Phase::FAULT) {
     core_->fail(reason);
     publish_event(reason);
-    clear_session();
+    clear_session(false);
   }
 }
 
@@ -229,11 +238,20 @@ void SurfaceAlignmentNode::receive_wrench(Wrench::ConstSharedPtr message)
       while (tare_cache_.size() > 2048) { tare_cache_.pop_front(); }
     }
   }
-  const auto corrected_error = validate_wrench(policy_, corrected_wrench(), tension);
+  const auto corrected = corrected_wrench();
+  const auto phase = core_->result().phase;
+  if (phase != Phase::IDLE) {
+    const double axial = policy_.axial_force_sign * corrected[2];
+    axial_peak_n_ = std::max(axial_peak_n_.value_or(axial), axial);
+    if (phase == Phase::WAIT_CONTACT && policy_.forward.continuous_search) {
+      search_peak_n_ = std::max(search_peak_n_.value_or(axial), axial);
+    }
+  }
+  const auto corrected_error = validate_wrench(policy_, corrected, tension);
   if (!corrected_error.empty()) { fail(corrected_error); return; }
   if (policy_.forward.enabled && core_->result().phase != Phase::IDLE) {
     if (forward_samples_.size() >= queue_depth_) { fail("FORWARD_SYNC_QUEUE_OVERFLOW"); return; }
-    forward_samples_.push_back({wrench_observation_.stamp, corrected_wrench()});
+    forward_samples_.push_back({wrench_observation_.stamp, corrected});
     check_forward_samples();
   }
 }
@@ -366,9 +384,18 @@ void SurfaceAlignmentNode::confirm_contact_stop(Trigger::Response & response)
   publish_status();
 }
 
-void SurfaceAlignmentNode::clear_session()
+void SurfaceAlignmentNode::clear_session(bool clear_metrics)
 {
   taring_ = tare_ready_ = valve_notified_ = in_window_ = false;
+  in_hold_window_ = false;
+  if (clear_metrics) {
+    tare_ready_stamp_ = seated_stamp_ = 0;
+    search_peak_n_.reset();
+    axial_peak_n_.reset();
+    seated_mean_n_.reset();
+    held_mean_min_n_.reset();
+    held_mean_max_n_.reset();
+  }
   tare_source_ = "none";
   tare_latency_ms_ = 0.0;
   tare_count_ = 0;
@@ -426,6 +453,7 @@ bool SurfaceAlignmentNode::use_cached_tare()
   tare_ready_ = true;
   taring_ = false;
   tare_source_ = "sliding";
+  tare_ready_stamp_ = now().nanoseconds();
   tare_latency_ms_ = std::chrono::duration<double, std::milli>(steady-session_started_).count();
   consumed_stamp_ = wrench_observation_.stamp;
   last_step_ = steady;
@@ -476,6 +504,7 @@ void SurfaceAlignmentNode::collect_tare(const std::array<double, 6> & sample)
   tare_source_ = "resampled";
   tare_latency_ms_ = std::chrono::duration<double, std::milli>(steady-session_started_).count();
   consumed_stamp_ = stamp;
+  tare_ready_stamp_ = now().nanoseconds();
   last_step_ = steady;
 }
 
@@ -571,14 +600,14 @@ void SurfaceAlignmentNode::tick()
   }
   input.now = seconds(steady);
   input.dt = std::chrono::duration<double>(steady - last_step_).count();
+  const double axial = policy_.axial_force_sign * input.wrench[2];
   const auto result = core_->step(input);
   if (result.phase == Phase::FAULT) {
     publish_event(result.reason);
-    clear_session();
+    clear_session(false);
     publish_status();
     return;
   }
-  const double axial = policy_.axial_force_sign * input.wrench[2];
   const bool previous_window = in_window_;
   in_window_ = policy_.seat_average_window_s > 0.0 ?
     result.seat_mean_force_n.has_value() && *result.seat_mean_force_n >= policy_.axial_force_min &&
@@ -589,7 +618,17 @@ void SurfaceAlignmentNode::tick()
     publish_event("SEAT_LOST");
   }
   if (result.reason == "STABLE_FORCE_OUTPUT_STOPPED" && phase != Phase::ALIGNED_CANDIDATE) {
+    seated_stamp_ = wrench_observation_.stamp;
+    seated_mean_n_ = result.seat_mean_force_n;
     publish_event("SEATED");
+  }
+  in_hold_window_ = false;
+  if (result.phase == Phase::ALIGNED_CANDIDATE && result.seat_mean_force_n) {
+    const double mean = *result.seat_mean_force_n;
+    in_hold_window_ = mean >= policy_.seat_hold_min_n.value_or(policy_.axial_force_min) &&
+      mean <= policy_.seat_hold_max_n.value_or(policy_.axial_force_max);
+    held_mean_min_n_ = std::min(held_mean_min_n_.value_or(mean), mean);
+    held_mean_max_n_ = std::max(held_mean_max_n_.value_or(mean), mean);
   }
   last_step_ = steady;
   consumed_stamp_ = wrench_observation_.stamp;
@@ -692,7 +731,23 @@ void SurfaceAlignmentNode::publish_status(const std::string & reason)
     add("valve_min_axial_n", std::to_string(result.valve_min_axial_n));
   }
   add("valve_tension_limit_n", std::to_string(valve_tension_n_));
-  add("in_window", in_window_ && reason != "WAIT_FORWARD_POSE" ? "true" : "false");
+  const bool window_valid = result.phase != Phase::FAULT && reason != "WAIT_FORWARD_POSE";
+  add("in_window", in_window_ && window_valid ? "true" : "false");
+  add("in_entry_window", in_window_ && window_valid ? "true" : "false");
+  add("in_hold_window", in_hold_window_ && window_valid ? "true" : "false");
+  add("search_limit_held", result.reason == "SEARCH_LIMIT_HOLD" ? "true" : "false");
+  add("expect_no_box", policy_.forward.expect_no_box ? "true" : "false");
+  add("tare_ready_stamp_ns", std::to_string(tare_ready_stamp_));
+  add("contact_stamp_ns", std::to_string(contact_wrench_stamp_));
+  add("seated_stamp_ns", std::to_string(seated_stamp_));
+  const auto add_force = [&add](const char * key, const std::optional<double> & value) {
+    if (value) { add(key, std::to_string(*value)); }
+  };
+  add_force("search_peak_force_n", search_peak_n_);
+  add_force("axial_peak_force_n", axial_peak_n_);
+  add_force("seated_mean_force_n", seated_mean_n_);
+  add_force("held_mean_min_n", held_mean_min_n_);
+  add_force("held_mean_max_n", held_mean_max_n_);
   if (result.seat_mean_force_n) {
     add("seat_mean_force_n", std::to_string(*result.seat_mean_force_n));
   }

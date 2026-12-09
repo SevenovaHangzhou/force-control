@@ -5,6 +5,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import LifecycleNode, Node
+from launch_ros.parameter_descriptions import ParameterValue
 import yaml
 
 
@@ -28,10 +29,14 @@ def nodes(context):
         Node(package="integ_surface_alignment", executable="actual_cup_pose", namespace=namespace,
              parameters=[path], output="screen"),
         LifecycleNode(package="integ_surface_alignment", executable="surface_alignment_node",
-                      name="alignment", namespace=namespace, parameters=[path], output="screen"),
+                      name="alignment", namespace=namespace, parameters=[path, {
+                          "forward.hold_on_search_limit": True,
+                          "forward.expect_no_box": ParameterValue(
+                              LaunchConfiguration("expect_no_box"), value_type=bool)}], output="screen"),
     ]
 
 
 def generate_launch_description():
     return LaunchDescription([DeclareLaunchArgument("side"), DeclareLaunchArgument("params_file"),
+                              DeclareLaunchArgument("expect_no_box", default_value="false"),
                               OpaqueFunction(function=nodes)])

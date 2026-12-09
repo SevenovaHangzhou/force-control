@@ -21,7 +21,12 @@ def demand(values, now_ns, params, *, dual_hold=False):
     phase, reason = values['phase'], values['reason']
     if dual_hold and phase == 'ALIGNED_CANDIDATE' and reason == 'STABLE_FORCE_OUTPUT_STOPPED':
         return stamp, session, 0., np.zeros(3)
-    if (reason == 'VALVE_HOLD' and phase == 'ALIGNING'
+    if dual_hold and reason == 'SUCTION_HOLD' and phase in ('ALIGNING', 'ALIGNED_CANDIDATE'):
+        return stamp, session, 0., np.zeros(3)
+    if (dual_hold and phase == 'SEARCHING' and reason == 'SEARCH_LIMIT_HOLD'
+            and values.get('search_limit_held') == 'true'):
+        return stamp, session, 0., np.zeros(3)
+    if (reason == 'VALVE_HOLD'  and phase == 'ALIGNING'
             and values.get('valve_notified') == 'true' and values.get('valve_hold') == 'true'
             and values.get('output_valid') == 'true'
             and int(values['last_output_stamp_ns']) == stamp

@@ -75,6 +75,8 @@ class RPZBridge(AdmittanceNode):
                 return
             # No new result in this timer cycle. Existing target retains its own expiry.
             if values['reason']=='WAIT_NEW_SAMPLE':return
+            if self.dual_hold and values['phase'] == 'FAULT':
+                raise ValueError(values['reason'] or 'RPZ_FAULT')
             stamp,session,_,_=demand(values,now,self.rpz,dual_hold=self.dual_hold)
             if self.bound_rpz is None:self.bound_rpz=session
             if self.bound_rpz!=session:raise ValueError('RPZ_SESSION_CHANGED')

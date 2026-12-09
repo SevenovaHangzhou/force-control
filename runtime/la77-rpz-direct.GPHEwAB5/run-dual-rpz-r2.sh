@@ -2,11 +2,21 @@
 # Start one Rolling owner. Motion requires a fresh dual precontact request.
 set -eo pipefail
 stage=$(cd -- "$(dirname -- "$0")" && pwd)
+expect_no_box=false
+case "${1:-}" in
+    '') ;;
+    --check-ready) ;;
+    --expect-no-box) expect_no_box=true ;;
+    *) echo 'Usage: run-dual-rpz-r2.sh [--expect-no-box | --check-ready]' >&2; exit 2 ;;
+esac
 deployment="$HOME/Robot_sev/runtime/la77-rpz-v2-test"
 runtime="$deployment/runtime/la77-rpz-direct.GPHEwAB5"
 source "$HOME/Robot_sev/runtime/la77-admittance-chain-20261205/env.sh"
 source "$deployment/install/integ_surface_alignment/share/integ_surface_alignment/local_setup.bash"
-export PYTHONPATH="$stage/python-overlay:$deployment/python-overlay:$HOME/Robot_sev/runtime/la77-rpz-20261205/stream:$PYTHONPATH"
+overlay="$stage/python-overlay"
+if [[ ! -d "$overlay" ]]; then overlay="$(realpath "$stage/../..")/python-overlay"; fi
+test -f "$overlay/admittance_pipeline/dual_execution.py"
+export PYTHONPATH="$overlay:$deployment/python-overlay:$HOME/Robot_sev/runtime/la77-rpz-20261205/stream:${PYTHONPATH:-}"
 readiness=$(timeout 6 ros2 topic echo --no-daemon --once /rt/readiness)
 rg -qx 'ready: true' <<< "$readiness" && rg -qx 'operational_state: enabled' <<< "$readiness" || {
     printf '%s\n' "$readiness"
@@ -57,7 +67,7 @@ setsid bash "$stage/record-rpz-r2.sh" --dual 8>&- &
 pids+=("$!")
 for side in left right; do
     params="$runtime/$side-r2-20.yaml"
-    setsid ros2 launch "$stage/dual_cup_alignment.launch.py" side:="$side" params_file:="$params" 8>&- &
+    setsid ros2 launch "$stage/dual_cup_alignment.launch.py" side:="$side" params_file:="$params" expect_no_box:="$expect_no_box" 8>&- &
     pids+=("$!")
     setsid python3 "$stage/rpz_stream_bridge.py" --ros-args --remap "__node:=rpz_dual_${side}_adapter" \
         -p "config:=$stage/config/$side-bridge.json" -p "rpz_config:=$params" \
@@ -66,6 +76,6 @@ for side in left right; do
 done
 python3 "$stage/activate_dual_alignment.py"
 setsid python3 -m admittance_pipeline.dual_execution --ros-args \
-    -p "config:=$stage/config/dual-execution.json" 8>&- &
+    -p "config:=$stage/config/dual-execution.json" -p "expect_no_box:=$expect_no_box" 8>&- &
 execution=$!
 wait "$execution"

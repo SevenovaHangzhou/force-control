@@ -67,6 +67,9 @@ SurfaceAlignmentNode::SurfaceAlignmentNode(const rclcpp::NodeOptions & options)
   declare_parameter<std::vector<double>>("r_sc_m", std::vector<double>{});
   declare_parameter<std::vector<double>>("q_c_s_xyzw", std::vector<double>{});
   declare_parameter<double>("policy.seat_average_window_s", 0.0);
+  for (const auto * name : {"policy.seat_hold_min_n", "policy.seat_hold_max_n"}) {
+    declare_parameter<double>(name, 0.0);
+  }
   declare_parameter<double>("tare.duration_s", 0.0);
   declare_parameter<bool>("tare.sliding", false);
   declare_parameter<double>("tare.force_std_n", 0.5);
@@ -78,6 +81,8 @@ SurfaceAlignmentNode::SurfaceAlignmentNode(const rclcpp::NodeOptions & options)
   declare_parameter<bool>("forward.stop_on_stable_force", false);
   declare_parameter<bool>("forward.cumulative_from_feedback", false);
   declare_parameter<bool>("forward.continuous_search", false);
+  declare_parameter<bool>("forward.hold_on_search_limit", false);
+  declare_parameter<bool>("forward.expect_no_box", false);
   declare_parameter<double>("forward.delay_estimate_s", 0.25);
   declare_parameter<double>("forward.stiffness_n_per_m", 600.0);
   declare_parameter<double>("forward.follow_ratio", 0.75);
@@ -180,10 +185,19 @@ void SurfaceAlignmentNode::read_config()
     }
   }
   policy_.seat_average_window_s = get_parameter("policy.seat_average_window_s").as_double();
+  const auto optional_double = [this](const char * name) -> std::optional<double> {
+    const double value = get_parameter(name).as_double();
+    if (value == 0.0) { return std::nullopt; }
+    return value;
+  };
+  policy_.seat_hold_min_n = optional_double("policy.seat_hold_min_n");
+  policy_.seat_hold_max_n = optional_double("policy.seat_hold_max_n");
   policy_.forward.enabled = get_parameter("forward.enabled").as_bool();
   policy_.forward.stop_on_stable_force = get_parameter("forward.stop_on_stable_force").as_bool();
   policy_.forward.cumulative_from_feedback = get_parameter("forward.cumulative_from_feedback").as_bool();
   policy_.forward.continuous_search = get_parameter("forward.continuous_search").as_bool();
+  policy_.forward.hold_on_search_limit = get_parameter("forward.hold_on_search_limit").as_bool();
+  policy_.forward.expect_no_box = get_parameter("forward.expect_no_box").as_bool();
   policy_.forward.delay_estimate_s = get_parameter("forward.delay_estimate_s").as_double();
   policy_.forward.stiffness_n_per_m = get_parameter("forward.stiffness_n_per_m").as_double();
   policy_.forward.follow_ratio = get_parameter("forward.follow_ratio").as_double();

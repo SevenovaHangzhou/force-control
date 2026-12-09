@@ -37,6 +37,7 @@ struct Params
   double aligned_angular_speed{0.0};
   double stable_duration_s{0.0};
   double seat_average_window_s{0.0};
+  std::optional<double> seat_hold_min_n, seat_hold_max_n;
   double contact_loss_timeout_s{0.0};
   double operation_timeout_s{0.0};
   double max_dt_s{0.0};
@@ -97,6 +98,7 @@ public:
     std::optional<std::array<double, 3>> stopped_position = std::nullopt);
   bool notify_valve(double tension_limit_n, double available_forward_m,
     std::optional<std::array<double, 3>> position = std::nullopt);
+  bool confirm_suction_hold();
   void stop();
   void reset();
   void fail(const std::string & reason);
@@ -119,6 +121,8 @@ private:
   double previous_forward_offset_{0.0};
   unsigned int contact_cycles_{0};
   bool contact_budget_started_{false};
+  bool search_limit_held_{false};
+  bool suction_held_{false};
   double valve_hold_started_{0.0};
   double tension_limit_n_{0.0};
   double valve_forward_budget_m_{0.0};

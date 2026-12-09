@@ -101,6 +101,20 @@ std::string validate_params(const Params & p)
         p.contact_force_on <= p.axial_force_max && p.axial_force_max <= p.axial_force_limit)) {
     return "contact and axial force bounds are inconsistent";
   }
+  if (p.seat_hold_min_n || p.seat_hold_max_n) {
+    if (!p.seat_hold_min_n || !p.seat_hold_max_n || p.seat_average_window_s <= 0.0 ||
+      !std::isfinite(*p.seat_hold_min_n) || !std::isfinite(*p.seat_hold_max_n) ||
+      *p.seat_hold_min_n <= p.contact_force_off || *p.seat_hold_min_n > p.axial_force_min ||
+      *p.seat_hold_max_n < p.axial_force_max || *p.seat_hold_max_n >= p.axial_force_limit) {
+      return "seat hold window must enclose entry and be strictly inside contact and protection limits";
+    }
+  }
+  if (p.forward.hold_on_search_limit && !(p.forward.enabled && p.forward.continuous_search)) {
+    return "search-limit hold requires continuous forward search";
+  }
+  if (p.forward.expect_no_box && !p.forward.hold_on_search_limit) {
+    return "no-box mode requires search-limit hold";
+  }
   if (p.aligned_moment_roll < p.moment_deadband_roll ||
       p.aligned_moment_pitch < p.moment_deadband_pitch ||
       std::hypot(p.aligned_moment_roll, p.aligned_moment_pitch) > p.moment_norm_max ||
@@ -241,6 +255,8 @@ void Core::reset()
   previous_forward_offset_ = 0.0;
   contact_cycles_ = 0;
   contact_budget_started_ = false;
+  search_limit_held_ = false;
+  suction_held_ = false;
   valve_hold_started_ = 0.0;
   started_at_ = last_input_at_ = stable_since_ = contact_lost_at_ = 0.0;
   filter_ready_ = contact_ = contact_loss_pending_ = stable_pending_ = false;
@@ -314,7 +330,8 @@ Result Core::step(const Input & input)
     const double offset_limit = approaching && params_.forward.approach_offset_limit_m > 0.0 ?
       params_.forward.approach_offset_limit_m : params_.forward.max_offset_m;
     if (!std::isfinite(forward_offset) || std::abs(forward_offset) > offset_limit) {
-      fail(search_budget || searching ? "BOX_NOT_FOUND" : "FORWARD_OFFSET_LIMIT"); return result_;
+      const bool expected_search_end = !params_.forward.hold_on_search_limit && (search_budget || searching);
+      fail(expected_search_end ? "BOX_NOT_FOUND" : "FORWARD_OFFSET_LIMIT"); return result_;
     }
     if (params_.forward.cumulative_from_feedback && !approaching) {
       // Accumulate actual travel in either direction, including motion during a hold.
@@ -356,8 +373,16 @@ Result Core::step(const Input & input)
     contact_cycles_ = axial >= params_.contact_force_on ? contact_cycles_ + 1 : 0;
     contact_ = contact_cycles_ >= 2;
     if (contact_) {
+      if (params_.forward.expect_no_box || search_limit_held_) {
+        fail(params_.forward.expect_no_box ? "UNEXPECTED_CONTACT_IN_NO_BOX_TRIAL" :
+          "CONTACT_AFTER_SEARCH_HOLD");
+        return result_;
+      }
       result_.phase = Phase::ALIGNING;
       searching = false;
+    } else if (search_limit_held_) {
+      result_.reason = "SEARCH_LIMIT_HOLD";
+      return result_;
     } else if (forward_offset >= params_.forward.approach_offset_limit_m) {
       fail("BOX_NOT_FOUND");
       return result_;
@@ -368,6 +393,10 @@ Result Core::step(const Input & input)
     previous_forward_offset_ = forward_offset = 0.0;
     contact_budget_started_ = true;
     search_budget = false;
+  }
+  if (suction_held_) {
+    result_.reason = "SUCTION_HOLD";
+    if (result_.phase != Phase::ALIGNED_CANDIDATE) { return result_; }
   }
   if (tension_limit_n_ > 0.0 && params_.forward.continuous_search) {
     result_.valve_min_axial_n = std::min(result_.valve_min_axial_n, axial_compression);
@@ -593,6 +622,12 @@ Result Core::step(const Input & input)
   if (params_.forward.enabled) {
     if ((searching || search_budget) && (forward_offset + std::max(0.0, distance) +
           std::max(0.0, next_forward_velocity) * 0.25 >= params_.forward.approach_offset_limit_m)) {
+      if (searching && params_.forward.hold_on_search_limit) {
+        search_limit_held_ = true;
+        forward_velocity_ = 0.0;
+        result_.reason = "SEARCH_LIMIT_HOLD";
+        return result_;
+      }
       fail("BOX_NOT_FOUND");
       return result_;
     }
@@ -623,5 +658,16 @@ Result Core::step(const Input & input)
 }
 
 const Result & Core::result() const noexcept { return result_; }
+
+bool Core::confirm_suction_hold()
+{
+  if (!params_.forward.hold_on_search_limit || params_.forward.expect_no_box ||
+    (result_.phase != Phase::ALIGNING && result_.phase != Phase::ALIGNED_CANDIDATE)) {
+    return false;
+  }
+  suction_held_ = true;
+  clear_output(result_);
+  return true;
+}
 
 }  // namespace integ_surface_alignment

@@ -135,8 +135,9 @@ def main():
         if 'start' in stamps and status.get('contact_reported') == 'true':
             contact_seen = True
         if args.topic_control:
-            view = {key: status.get(key) for key in ('phase','reason','session','seat_mean_force_n')}
-            for key in ('in_window','valve_notified','tare_ready','output_valid'):
+            view = {key: status.get(key) for key in ('phase','reason','session','seat_mean_force_n',
+                                                     'held_mean_min_n','held_mean_max_n')}
+            for key in ('in_window','in_entry_window','in_hold_window','valve_notified','tare_ready','output_valid'):
                 view[key] = status.get(key) == 'true'
             view['source_stamp_ns'] = int(status.get('source_stamp_ns','0'))
             status_pub.publish(String(data=json.dumps(dict(task_id=task_id, stamp_ns=stamp(), **view))))
