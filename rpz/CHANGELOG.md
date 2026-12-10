@@ -10,4 +10,4 @@
 | r2.0 | 2026-12-08 | 固化单侧连续前探和贴合基线，左右可选 | [分臂基线](docs/versions/r2.0.md) |
 | 1.0 | 2026-12-05 | 跑通右臂前探、首触制动、贴合和停稳保持 | [实机基线与 2.0 优化](docs/versions/1.0.md) |
 
-最新版独立代码包见 [r2.3 发布页](https://github.com/SevenovaHangzhou/RPZ-/releases/tag/rpz-2.0-r2.3)。
+最新版独立代码包见 [r2.3 发布页](https://github.com/SevenovaHangzhou/force-control/releases/tag/rpz-2.0-r2.3)。
