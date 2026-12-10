@@ -1,0 +1,20 @@
+# 参数交接模板：原样configure必须失败，不是可运行机器人配置。
+/**:
+  ros__parameters:
+    channels: [TBD_channel]
+    joint_names: [TBD_actual_joint]
+    joint_state_topic: TBD_actual_joint_state_topic
+    input_timeout_ms: 0.0  # 必须由已确认的采样/时效契约填写
+    queue_depth: 8         # 软件有界缓存容量，非物理阈值
+    diagnostic_period_ms: 250
+    channels.TBD_channel.sensor_frame: TBD_sensor_frame
+    channels.TBD_channel.tcp_frame: ""  # 不请求TCP时留空，否则填已确认目标frame
+    channels.TBD_channel.sensor_name: TBD_sensor_name
+    channels.TBD_channel.counter_interface: TBD_counter_interface
+    channels.TBD_channel.wrench_topic: TBD_measured_si_wrench_topic
+    channels.TBD_channel.state_topic: TBD_sensor_state_topic
+    channels.TBD_channel.model_resource: ""
+    channels.TBD_channel.calibration_resource: ""
+    channels.TBD_channel.payload_resource: ""
+# 不设置质量、质心、重力方向、比例/符号或标定资格猜测默认值。
+# W01由算法同事读取并核验资源；即使补齐框架绑定，默认后端仍无有效输出。

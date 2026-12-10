@@ -1,0 +1,27 @@
+# 左腕净外力补偿配置（2026-12-02 功能接入）。右臂已拆，只配左通道。
+# 话题、frame 和接口名与 wrists_observe.yaml 相同，来自 robot_driver 的 Alfa_V3 配置。
+# 本文件不含质量、质心、零偏：它们在 calibration_resource 指向的标定文件里，由后端按内容哈希核对。
+/**:
+  ros__parameters:
+    channels: [left]
+    joint_names: [left_joint1, left_joint2, left_joint3, left_joint4, left_joint5, left_joint6, left_joint7]
+    # 必填，留空时 configure 失败。实际关节反馈（不是目标值），sensor_msgs/JointState，
+    # 需与力数据同一时钟。driver 的 joint_state_broadcaster 默认 125 Hz、只发位置；
+    # 用哪个话题、多高频率由运控确认（docs/01 的 M3），输出频率和延迟取决于它，见 docs/06 第 5 节。
+    joint_state_topic: ""
+    # 源时间戳允许的最大年龄。已测 Python 节点用的是 0.1 s。
+    input_timeout_ms: 100.0
+    queue_depth: 8
+    diagnostic_period_ms: 250
+    channels.left.sensor_name: left_wrist_force_sensor
+    channels.left.sensor_frame: left_ft_sensor_link
+    channels.left.tcp_frame: ""   # 传感器到 TCP 的变换没有实测验证，后端在配置了 tcp_frame 时拒绝构造
+    channels.left.counter_interface: left_wrist_force_sensor/sample_counter_raw
+    # 必须是同一个 broadcaster 实例发出的两条话题：后端靠两条消息时间戳完全相等来认定同一个样本。
+    channels.left.wrench_topic: /rt/force_torque/left_wrist/wrench
+    channels.left.state_topic: /rt_control/left_wrist/state
+    # 必填的绝对路径，留空时后端不构造（backend_reason=MODEL_RESOURCE_NOT_CONFIGURED）。
+    # 交接目录 resources/left_20261202/ 里有一套；零偏和验证记录写在标定文件旁边的 records/。
+    channels.left.model_resource: ""
+    channels.left.calibration_resource: ""
+    channels.left.payload_resource: ""

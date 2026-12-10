@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 测试夹具：由 approved.urdf 的左腕传感器关节链精简而来，不是机器人模型 -->
+<robot name="left_sensor_chain_fixture">
+  <link name="base_footprint"/>
+  <link name="base_link"/>
+  <joint name="base_footprint_to_base_link" type="fixed">
+    <origin rpy="0 0 0" xyz="0.07478297093 0 0.37"/>
+    <parent link="base_footprint"/>
+    <child link="base_link"/>
+  </joint>
+  <link name="arm_carriage"/>
+  <joint name="updown" type="prismatic">
+    <origin rpy="-3.1415926071795868 -0 0" xyz="0.10221702907332161 -4.6924356516980034e-06 1.6629011602730945"/>
+    <parent link="base_link"/>
+    <child link="arm_carriage"/>
+    <axis xyz="0 0 -1"/>
+    <limit effort="10.0" lower="-1.033" upper="0.017" velocity="0.1666"/>
+  </joint>
+  <link name="left_link1"/>
+  <joint name="left_joint1" type="revolute">
+    <origin rpy="1.83259265359 0.0 0.0" xyz="0.266 -0.43659 0.24817"/>
+    <parent link="arm_carriage"/>
+    <child link="left_link1"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="647" lower="-2.9670597283903604" upper="2.9670597283903604" velocity="1.3089969389957472"/>
+  </joint>
+  <link name="left_link2"/>
+  <joint name="left_joint2" type="revolute">
+    <origin rpy="1.309 0 0" xyz="0 0 0"/>
+    <parent link="left_link1"/>
+    <child link="left_link2"/>
+    <axis xyz="1 0 0"/>
+    <limit effort="647" lower="-1.6057029118347832" upper="2.129301687433082" velocity="1.3089969389957472"/>
+  </joint>
+  <link name="left_link3"/>
+  <joint name="left_joint3" type="revolute">
+    <origin rpy="-1.5708 0 0" xyz="0 0.506 0"/>
+    <parent link="left_link2"/>
+    <child link="left_link3"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="484" lower="-2.9670597283903604" upper="2.9670597283903604" velocity="1.3089969389957472"/>
+  </joint>
+  <link name="left_link4"/>
+  <joint name="left_joint4" type="revolute">
+    <origin rpy="1.5707963267949 0 0" xyz="0 0 0"/>
+    <parent link="left_link3"/>
+    <child link="left_link4"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="459" lower="-2.530727415391778" upper="2.530727415391778" velocity="1.7488199104983182"/>
+  </joint>
+  <link name="left_link5"/>
+  <joint name="left_joint5" type="revolute">
+    <origin rpy="-1.5707963267949 3.141592653589793 0" xyz="0 0.474 0"/>
+    <parent link="left_link4"/>
+    <child link="left_link5"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="204" lower="-2.9670597283903604" upper="2.9670597283903604" velocity="3.1415926535897927"/>
+  </joint>
+  <link name="left_link6"/>
+  <joint name="left_joint6" type="revolute">
+    <origin rpy="1.5707963267949 0 0" xyz="0 0 0"/>
+    <parent link="left_link5"/>
+    <child link="left_link6"/>
+    <axis xyz="0 0 -1"/>
+    <limit effort="107" lower="-1.9198621771937625" upper="1.9198621771937625" velocity="3.1415926535897927"/>
+  </joint>
+  <link name="left_link7"/>
+  <joint name="left_joint7" type="revolute">
+    <origin rpy="-1.5707963267949 0 0" xyz="0 0 0"/>
+    <parent link="left_link6"/>
+    <child link="left_link7"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="36" lower="-2.9670597283903604" upper="2.9670597283903604" velocity="3.1415926535897927"/>
+  </joint>
+  <link name="left_tool_link"/>
+  <joint name="left_tool_fixed" type="fixed">
+    <origin rpy="1.5707963267949 0 0" xyz="0 0 0.0986999999999811"/>
+    <parent link="left_link7"/>
+    <child link="left_tool_link"/>
+    <axis xyz="0 0 0"/>
+  </joint>
+  <link name="left_ft_sensor_link"/>
+  <joint name="left_ft_sensor_fixed" type="fixed">
+    <origin rpy="-1.5707963267948966 0 0" xyz="0 -0.0072 0"/>
+    <parent link="left_tool_link"/>
+    <child link="left_ft_sensor_link"/>
+  </joint>
+  <ros2_control name="fixture" type="system">
+    <joint name="left_joint1"><state_interface name="position"/></joint>
+    <joint name='left_joint2'><state_interface name='position'/></joint>
+  </ros2_control>
+</robot>
