@@ -1,0 +1,14 @@
+{
+  "sensor_frame": "left_ft_sensor_link",
+  "sensor_name": "left_wrist_force_sensor",
+  "sensor_serial": "2640142",
+  "ring_position": 18,
+  "mass_kg": 3.6268005438337103,
+  "center_of_mass_sensor_m": [0.02185807438887288, -0.0647067158646386, 0.04286483786535447],
+  "engineering_validation": {
+    "limits": {"force_N": 5.0, "torque_Nm": 3.0},
+    "holdout_rms": {"force_N": 3.71, "torque_Nm": 1.85}
+  },
+  "runtime_urdf_sha256": "d09bc04bb8fbf5b9335f0cd541b9e91c14f5a69b2962ea70ea6c79ba3dbda077",
+  "fit_approved": false
+}

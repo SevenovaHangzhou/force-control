@@ -1,0 +1,19 @@
+# Synthetic lifecycle test inputs. These are not machine bindings or accepted age limits.
+/**:
+  ros__parameters:
+    channels: [channel_a, channel_b]
+    joint_names: [axis_a, axis_b]
+    joint_state_topic: /wrench_fixture/joints
+    input_timeout_ms: 500.0
+    diagnostic_period_ms: 10
+    channels.channel_a.sensor_frame: sensor_a
+    channels.channel_a.tcp_frame: tcp_a
+    channels.channel_a.sensor_name: sensor_a
+    channels.channel_a.counter_interface: sample_counter
+    channels.channel_a.wrench_topic: /wrench_fixture/a/wrench
+    channels.channel_a.state_topic: /wrench_fixture/a/state
+    channels.channel_b.sensor_frame: sensor_b
+    channels.channel_b.sensor_name: sensor_b
+    channels.channel_b.counter_interface: sample_counter
+    channels.channel_b.wrench_topic: /wrench_fixture/b/wrench
+    channels.channel_b.state_topic: /wrench_fixture/b/state

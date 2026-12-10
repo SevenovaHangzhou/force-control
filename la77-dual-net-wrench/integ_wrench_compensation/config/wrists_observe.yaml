@@ -1,0 +1,35 @@
+# 左右腕只读观测配置，依据 robot_driver 的 Alfa_V3/wrist_force_sensors.yaml、
+# force_renderer.py 和 interface_naming.yaml，已完成当前源码静态核对。
+# 运行时与 driver 使用同一 ROS domain，并保持部署绑定和时钟对应。
+# 不启动硬件、不打开标定资格、不把 raw 换算为 N/N·m。
+/**:
+  ros__parameters:
+    observation_only: true
+    channels: [left, right]
+    input_timeout_ms: 0.0  # 必填：允许的读数年龄；由 launch 参数显式覆盖。
+    queue_depth: 8
+    diagnostic_period_ms: 250
+    channels.left.sensor_name: left_wrist_force_sensor
+    channels.left.sensor_frame: left_ft_sensor_link
+    channels.left.counter_interface: left_wrist_force_sensor/sample_counter_raw
+    channels.left.wrench_topic: /rt/force_torque/left_wrist/wrench
+    channels.left.state_topic: /rt_control/left_wrist/state
+    channels.left.raw_value_interfaces:
+      - left_wrist_force_sensor/channel_1_raw
+      - left_wrist_force_sensor/channel_2_raw
+      - left_wrist_force_sensor/channel_3_raw
+      - left_wrist_force_sensor/channel_4_raw
+      - left_wrist_force_sensor/channel_5_raw
+      - left_wrist_force_sensor/channel_6_raw
+    channels.right.sensor_name: right_wrist_force_sensor
+    channels.right.sensor_frame: right_ft_sensor_link
+    channels.right.counter_interface: right_wrist_force_sensor/sample_counter_raw
+    channels.right.wrench_topic: /rt/force_torque/right_wrist/wrench
+    channels.right.state_topic: /rt_control/right_wrist/state
+    channels.right.raw_value_interfaces:
+      - right_wrist_force_sensor/channel_1_raw
+      - right_wrist_force_sensor/channel_2_raw
+      - right_wrist_force_sensor/channel_3_raw
+      - right_wrist_force_sensor/channel_4_raw
+      - right_wrist_force_sensor/channel_5_raw
+      - right_wrist_force_sensor/channel_6_raw

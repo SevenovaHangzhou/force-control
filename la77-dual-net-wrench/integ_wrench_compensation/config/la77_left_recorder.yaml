@@ -1,0 +1,4 @@
+/**:
+  ros__parameters:
+    la77_recorder.enabled: true
+    la77_recorder.input_topic: /la77/left/rt_feedback_1khz
