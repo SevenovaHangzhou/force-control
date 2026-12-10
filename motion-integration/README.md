@@ -2,6 +2,8 @@
 
 `rpz-stability-motion-dba3589a.patch` 面向 12 月 10 日现场版本 dba3589a 的 `deployment/`。补丁覆盖 `force_contact.py`、`rpz_stability.py`、`force_control.json`、`admittance_exec.py`、`executor_process.py` 和 `node.py`。从对应工作区进行 `git apply --check` 后应用。
 
+两侧去皮采用同一 0.4 s 滑动窗，比较两个 0.2 s 半窗的均值。其余候选阈值待确认，实机复测待完成。
+
 ## 输入与诊断
 
 | 输入 | 约定 |
