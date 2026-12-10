@@ -22,7 +22,16 @@ FRESH_NS = 100_000_000
 ARM_METRICS = (
     "search_peak_force_n", "axial_peak_force_n", "seated_mean_force_n",
     "seat_mean_force_n", "held_mean_min_n", "held_mean_max_n",
-    "cumulative_forward_m", "cumulative_angle_rad",
+    "cumulative_forward_m", "cumulative_angle_rad", "seat_peak_to_peak_n", "seat_valid_windows",
+    "contact_stiffness_n_per_m", "forward_gain_m_per_n_s",
+)
+
+
+TARE_FIELDS = (
+    "tare_quality", "tare_failure", "tare_trace_file", "tare_latency_ms", "tare_pose_delta_m",
+    "tare_pose_delta_rad", "tare_pose_range_m",
+    *(f"tare_std_{axis}" for axis in range(6)),
+    *(f"tare_half_delta_{axis}" for axis in range(6)),
 )
 
 
@@ -98,6 +107,11 @@ class DualExecution(StreamNode):
             return
         with self.lock:
             self.reports[side] = values
+            if (self.task and self.stage == "TARE" and values.get("phase") == "FAULT"
+                    and values.get("tare_quality") == "failed"):
+                self.sessions[side] = values["session"]
+                self.end_reason = f"{side}:{values.get('reason') or 'TARE_UNSTABLE'}"
+                self.cancel.set()
 
     def read_command(self, msg):
         try:
@@ -347,6 +361,7 @@ class DualExecution(StreamNode):
                 "seconds_from_accept": {key: (stamp - self.accepted_ns) / 1e9 if stamp is not None else None
                                          for key, stamp in times.items()},
                 **{key: number(report, key) for key in ARM_METRICS},
+                **{key: report.get(key) for key in TARE_FIELDS},
             }
         first = min(seats, key=seats.get) if seats else None
         return {

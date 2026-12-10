@@ -470,3 +470,27 @@ TEST_F(AlignmentNodeTest, TwoAxisPreviewCarriesOneSampleTargetAndStopsWithLifecy
   inputs(5.0, 1.0); pump(std::chrono::milliseconds(15));
   EXPECT_EQ(targets.size(), count);
 }
+
+TEST_F(AlignmentNodeTest, MeanTareAcceptsFullPeriodsAndReportsQuality)
+{
+  auto config = options();
+  auto params = config.parameter_overrides();
+  params.emplace_back("tare.duration_s", 0.4);
+  params.emplace_back("tare.mean_stability", true);
+  params.emplace_back("tare.force_std_n", 2.0);
+  params.emplace_back("tare.moment_std_nm", 0.2);
+  config.parameter_overrides(params);
+  setup_node(config);
+  inputs(0.0);
+  ASSERT_TRUE(wait([&]() { return values["pose_synchronized"] == "true"; }));
+  ASSERT_TRUE(request("start").success);
+  const auto begin = std::chrono::steady_clock::now();
+  for (int i = 0; i < 60 && values["tare_ready"] != "true"; ++i) {
+    const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now()-begin).count();
+    inputs(0.1 + 1.7 * std::sin(10.0 * std::acos(-1.0) * dt));
+    pump(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(values["tare_ready"], "true");
+  EXPECT_EQ(values["tare_quality"], "normal");
+  EXPECT_NEAR(std::stod(values["tare_mean_2"]), 0.1, 0.15);
+}

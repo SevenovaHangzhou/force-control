@@ -16,9 +16,9 @@ if [[ ${1:-} == --dual ]]; then
 fi
 run=$(mktemp -d "$root/rpz-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX")
 date -u +%FT%T.%NZ > "$run/started-utc.txt"
-topics=(/rpz_direct/left/vacuum_request /rpz_direct/left/vacuum_response /motion/rpz/suction_confirmed /motion/rpz/result /motion/rpz/left/precontact_reached /motion/rpz/left/end /motion/rpz/left/status /motion/rpz/left/result /rpz_direct/left/alignment/event /rpz_stream_adapter/left/suggestion /motion/rpz/right/precontact_reached /motion/rpz/right/end /motion/rpz/right/status /motion/rpz/right/result /rt/vacuum/right/pressure /rt/vacuum/left/pressure /rpz_direct/right/vacuum_request /rpz_direct/right/vacuum_response /rpz_direct/right/alignment/event /joint_states /tf /tf_static /rt/readiness /rt/arms/rolling/state /rt/arms/rolling/target_batch /cartesian_motion/status /cartesian_admittance_stream/status /rpz_stream_adapter/status /rpz_stream_adapter/input_state /rpz_stream_adapter/right/suggestion)
+topics=(/motion/force/state /motion/debug/events /motion/force/sensor_status /rpz_direct/left/vacuum_request /rpz_direct/left/vacuum_response /motion/rpz/suction_confirmed /motion/rpz/result /motion/rpz/left/precontact_reached /motion/rpz/left/end /motion/rpz/left/status /motion/rpz/left/result /rpz_direct/left/alignment/event /rpz_stream_adapter/left/suggestion /motion/rpz/right/precontact_reached /motion/rpz/right/end /motion/rpz/right/status /motion/rpz/right/result /rt/vacuum/right/pressure /rt/vacuum/left/pressure /rpz_direct/right/vacuum_request /rpz_direct/right/vacuum_response /rpz_direct/right/alignment/event /joint_states /tf /tf_static /rt/readiness /rt/arms/rolling/state /rt/arms/rolling/target_batch /cartesian_motion/status /cartesian_admittance_stream/status /rpz_stream_adapter/status /rpz_stream_adapter/input_state /rpz_stream_adapter/right/suggestion)
 for side in left right; do
-  topics+=("/la77_rpz_direct/$side/channels/$side/external_wrench" "/la77_rpz_direct/$side/diagnostics")
+  topics+=("/motion/force/$side/wrench" "/motion/force/$side/cup_pose" "/la77_rpz_direct/$side/channels/$side/external_wrench" "/la77_rpz_direct/$side/diagnostics")
   for ns in rpz rpz_direct; do
     prefix="/$ns/$side/alignment"
     topics+=("$prefix/status" "$prefix/delta_rpy" "$prefix/delta_translation_preview" "$prefix/target_pose_preview" "/$ns/$side/actual_cup_pose")

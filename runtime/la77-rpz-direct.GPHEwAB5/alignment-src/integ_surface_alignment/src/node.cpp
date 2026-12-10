@@ -1,3 +1,8 @@
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <numeric>
+#include <Eigen/Geometry>
 #include "integ_surface_alignment/node.hpp"
 
 #include <algorithm>
@@ -216,12 +221,44 @@ void SurfaceAlignmentNode::receive_wrench(Wrench::ConstSharedPtr message)
     fail("NONFINITE_WRENCH"); return;
   }
   wrench_ = *message;
+  if (stable_tare_ && !input_error().empty() && taring_) { stability_samples_.clear(); }
+  if (stable_tare_ && input_error().empty()) {
+    const auto stamp = static_cast<double>(wrench_observation_.stamp) * 1e-9;
+    const auto w = transformed_wrench();
+    const auto q = orientation(pose_);
+    const auto & x = pose_.pose.position;
+    const double pose_stamp = static_cast<double>(pose_observation_.stamp) * 1e-9;
+    std::array<double, 13> sample{w[0], w[1], w[2], w[3], w[4], w[5],
+      x.x, x.y, x.z, q[0], q[1], q[2], q[3]};
+    if (tare_trace_samples_.empty() || stamp > tare_trace_samples_.back().first) {
+      tare_trace_samples_.emplace_back(stamp, sample);
+    }
+    while (tare_trace_samples_.size() > 2 &&
+        tare_trace_samples_[1].first <= stamp - 4.0) { tare_trace_samples_.pop_front(); }
+    if (taring_ && pose_stamp >= tare_window_start_ && stamp >= tare_window_start_) {
+      if (!stability_samples_.empty() &&
+          stamp - stability_samples_.back().first > std::chrono::duration<double>(input_timeout_).count()) {
+        stability_samples_.clear();
+      }
+      if (!stability_samples_.empty()) {
+        const auto & reference = stability_samples_.back().second;
+        const double dot = std::inner_product(sample.begin() + 9, sample.end(), reference.begin() + 9, 0.0);
+        if (dot < 0.0) {
+          for (auto j = sample.begin() + 9; j != sample.end(); ++j) { *j = -*j; }
+        }
+      }
+      stability_samples_.emplace_back(stamp, sample);
+      while (stability_samples_.size() > 2 && stability_samples_[1].first <= stamp - tare_duration_s_) {
+        stability_samples_.pop_front();
+      }
+    }
+  }
   if (ended_) { return; }
   const auto tension = valve_notified_ ? valve_tension_n_ : 0.0;
   const auto error = validate_wrench(policy_, transformed_wrench(), tension);
   if (!error.empty()) { fail(error); return; }
   if (taring_) {
-    collect_tare(transformed_wrench());
+    if (!stable_tare_) { collect_tare(transformed_wrench()); }
     return;
   }
   if (sliding_tare_ && core_->result().phase == Phase::IDLE && tare_duration_s_ > 0.0) {
@@ -346,10 +383,11 @@ void SurfaceAlignmentNode::start(Trigger::Response & response)
     ++session_; sequence_ = 0;
     session_started_ = steady;
     input_floor_ = now().nanoseconds();
+    tare_window_start_ = static_cast<double>(input_floor_) * 1e-9;
     taring_ = true;
     response.success = true;
     response.message = "TARE";
-    if (sliding_tare_ && use_cached_tare()) { response.message = "TARE_CACHED"; }
+    if (sliding_tare_ && !stable_tare_ && use_cached_tare()) { response.message = "TARE_CACHED"; }
     tare_cache_.clear();
     publish_status();
     return;
@@ -396,6 +434,13 @@ void SurfaceAlignmentNode::clear_session(bool clear_metrics)
     held_mean_min_n_.reset();
     held_mean_max_n_.reset();
   }
+  stability_samples_.clear();
+  if (!clear_metrics && stable_tare_) { return; }
+  tare_quality_ = "none";
+  tare_failure_.clear();
+  tare_trace_file_.clear();
+  tare_half_delta_.fill(0.0);
+  tare_pose_delta_m_ = tare_pose_delta_rad_ = tare_pose_range_m_ = 0.0;
   tare_source_ = "none";
   tare_latency_ms_ = 0.0;
   tare_count_ = 0;
@@ -458,6 +503,120 @@ bool SurfaceAlignmentNode::use_cached_tare()
   consumed_stamp_ = wrench_observation_.stamp;
   last_step_ = steady;
   return true;
+}
+
+void SurfaceAlignmentNode::save_tare_trace()
+{
+  namespace fs = std::filesystem;
+  try {
+    const auto directory = tare_trace_dir_.empty() ? fs::temp_directory_path() / "la77-rpz-tare" :
+      fs::path(tare_trace_dir_);
+    fs::create_directories(directory);
+    const auto name = std::string(get_node_base_interface()->get_fully_qualified_name());
+    auto safe_name = name;
+    std::replace(safe_name.begin(), safe_name.end(), '/', '_');
+    const auto path = directory /
+      (safe_name + "_" + std::to_string(input_floor_) + "_" + std::to_string(session_) + ".csv");
+    std::ofstream out(path);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out << "stamp_s,fx_n,fy_n,fz_n,mx_nm,my_nm,mz_nm,x_m,y_m,z_m,qx,qy,qz,qw\n";
+    out << std::fixed << std::setprecision(9);
+    for (const auto & [stamp, sample] : tare_trace_samples_) {
+      if (stamp < tare_window_start_ - 2.0) { continue; }
+      out << stamp;
+      for (const auto value : sample) { out << ',' << value; }
+      out << '\n';
+    }
+    out.close();
+    tare_trace_file_ = path.filename().string();
+  } catch (const std::exception & error) {
+    tare_trace_file_ = "WRITE_FAILED";
+    RCLCPP_ERROR(get_logger(), "Tare trace write failed: %s", error.what());
+  }
+}
+
+void SurfaceAlignmentNode::assess_stable_tare(bool deadline)
+{
+  tare_latency_ms_ = std::chrono::duration<double, std::milli>(SteadyClock::now()-session_started_).count();
+  const auto reject = [this](const std::string & reason) {
+      tare_quality_ = "failed";
+      save_tare_trace();
+      fail(reason);
+    };
+  const auto error = input_error();
+  if (!error.empty() || stability_samples_.size() < 2) {
+    tare_failure_ = error.empty() ? "WINDOW_INCOMPLETE" : error;
+    if (deadline) { reject("TARE_TIMEOUT"); }
+    return;
+  }
+  const double end = stability_samples_.back().first;
+  const double middle = end - tare_duration_s_ / 2.0;
+  const double start = end - tare_duration_s_;
+  const auto whole = summarize(stability_samples_, start, end);
+  const auto first = summarize(stability_samples_, start, middle);
+  const auto last = summarize(stability_samples_, middle, end);
+  if (!whole || !first || !last) {
+    tare_failure_ = "WINDOW_INCOMPLETE";
+    if (deadline) { reject("TARE_TIMEOUT"); }
+    return;
+  }
+  tare_count_ = stability_samples_.size();
+  std::copy_n(whole->mean.begin(), 6, tare_mean_.begin());
+  std::copy_n(whole->stddev.begin(), 6, tare_std_.begin());
+  for (std::size_t j = 0; j < tare_half_delta_.size(); ++j) {
+    tare_half_delta_[j] = last->mean[j] - first->mean[j];
+  }
+  const auto norm = [](const auto & arr, std::size_t i) {
+      return std::hypot(arr[i], arr[i + 1], arr[i + 2]);
+    };
+  tare_pose_range_m_ = norm(whole->range, 6);
+  tare_pose_delta_m_ = std::hypot(last->mean[6] - first->mean[6],
+      last->mean[7] - first->mean[7], last->mean[8] - first->mean[8]);
+  const auto quat = [](const auto & a) { return Eigen::Quaterniond(a[12], a[9], a[10], a[11]); };
+  tare_pose_delta_rad_ = quat(first->mean).normalized().angularDistance(quat(last->mean).normalized());
+  const auto max_abs = [](const auto & a, std::size_t begin) {
+      return std::max({std::abs(a[begin]), std::abs(a[begin + 1]), std::abs(a[begin + 2])});
+    };
+  const double delta_force = max_abs(tare_half_delta_, 0), delta_moment = max_abs(tare_half_delta_, 3);
+  const bool pose_ok = tare_pose_delta_m_ <= 0.0005 && tare_pose_range_m_ <= 0.002 &&
+    tare_pose_delta_rad_ <= 0.2 * std::acos(-1.0) / 180.0;
+  const bool noise_ok = max_abs(tare_std_, 0) <= tare_force_std_n_ && max_abs(tare_std_, 3) <= tare_moment_std_nm_;
+  const bool mean_ok = delta_force <= 0.3 && delta_moment <= 0.03;
+  tare_failure_.clear();
+  const auto failed = [this](const char * item) {
+      if (!tare_failure_.empty()) { tare_failure_ += ','; }
+      tare_failure_ += item;
+    };
+  if (!pose_ok) { failed("POSE_MOTION"); }
+  if (!noise_ok) { failed("STD_LIMIT"); }
+  if (delta_force > 0.3) { failed("FORCE_MEAN_DELTA"); }
+  if (delta_moment > 0.03) { failed("MOMENT_MEAN_DELTA"); }
+  if (norm(tare_mean_, 0) > tare_force_limit_n_) {
+    failed("EMPTY_LOAD_LIMIT");
+    reject("TARE_CONTACT");
+    return;
+  }
+  const bool degraded = deadline && allow_degraded_tare_ &&
+    delta_force <= 1.0 && delta_moment <= 0.1;
+  if (!pose_ok || !noise_ok || (!mean_ok && !degraded)) {
+    if (deadline) { reject("TARE_UNSTABLE"); }
+    return;
+  }
+  const auto steady = SteadyClock::now();
+  const auto & x = pose_.pose.position;
+  if (!core_->start(seconds(steady), orientation(pose_), {x.x, x.y, x.z})) {
+    failed("CORE_START_REJECTED");
+    reject("TARE_UNSTABLE");
+    return;
+  }
+  tare_quality_ = mean_ok ? "normal" : "degraded";
+  if (!mean_ok) { save_tare_trace(); }
+  taring_ = false;
+  tare_ready_ = true;
+  tare_source_ = "mean_stability";
+  tare_ready_stamp_ = now().nanoseconds();
+  consumed_stamp_ = wrench_observation_.stamp;
+  last_step_ = steady;
 }
 
 void SurfaceAlignmentNode::collect_tare(const std::array<double, 6> & sample)
@@ -563,7 +722,9 @@ void SurfaceAlignmentNode::tick()
   const auto phase = core_->result().phase;
   if (phase == Phase::IDLE && !taring_) { publish_status(ended_ ? "" : input_error()); return; }
   if (taring_) {
-    if (SteadyClock::now() - session_started_ > std::chrono::seconds(3)) {
+    if (stable_tare_) {
+      assess_stable_tare(SteadyClock::now() - session_started_ >= std::chrono::seconds(2));
+    } else if (SteadyClock::now() - session_started_ > std::chrono::seconds(3)) {
       fail("TARE_TIMEOUT");
     }
     publish_status();
@@ -722,6 +883,12 @@ void SurfaceAlignmentNode::publish_status(const std::string & reason)
     (policy_.forward.continuous_search && result.phase == Phase::WAIT_CONTACT ? "SEARCHING" : phase_name(result.phase))); add("reason", status.message);
   add("tare_ready", tare_ready_ ? "true" : "false");
   add("tare_source", tare_source_);
+  add("tare_quality", tare_quality_);
+  add("tare_failure", tare_failure_);
+  add("tare_trace_file", tare_trace_file_);
+  add("tare_pose_delta_m", std::to_string(tare_pose_delta_m_));
+  add("tare_pose_delta_rad", std::to_string(tare_pose_delta_rad_));
+  add("tare_pose_range_m", std::to_string(tare_pose_range_m_));
   add("tare_latency_ms", std::to_string(tare_latency_ms_));
   add("valve_notified", valve_notified_ ? "true" : "false");
   add("valve_hold", result.valve_hold ? "true" : "false");
@@ -748,6 +915,10 @@ void SurfaceAlignmentNode::publish_status(const std::string & reason)
   add_force("seated_mean_force_n", seated_mean_n_);
   add_force("held_mean_min_n", held_mean_min_n_);
   add_force("held_mean_max_n", held_mean_max_n_);
+  add_force("seat_peak_to_peak_n", result.seat_peak_to_peak_n);
+  add_force("contact_stiffness_n_per_m", result.contact_stiffness_n_per_m);
+  add("seat_valid_windows", std::to_string(result.seat_valid_windows));
+  add("forward_gain_m_per_n_s", std::to_string(result.forward_gain_m_per_n_s));
   if (result.seat_mean_force_n) {
     add("seat_mean_force_n", std::to_string(*result.seat_mean_force_n));
   }
@@ -757,6 +928,7 @@ void SurfaceAlignmentNode::publish_status(const std::string & reason)
   for (std::size_t i = 0; i < tare_mean_.size(); ++i) {
     add("tare_mean_" + std::to_string(i), std::to_string(tare_mean_[i]));
     add("tare_std_" + std::to_string(i), std::to_string(tare_std_[i]));
+    add("tare_half_delta_" + std::to_string(i), std::to_string(tare_half_delta_[i]));
   }
   add("output_valid", output_valid_ ? "true" : "false");
   add("source_stamp_ns", std::to_string(wrench_observation_.stamp));

@@ -67,11 +67,20 @@ SurfaceAlignmentNode::SurfaceAlignmentNode(const rclcpp::NodeOptions & options)
   declare_parameter<std::vector<double>>("r_sc_m", std::vector<double>{});
   declare_parameter<std::vector<double>>("q_c_s_xyzw", std::vector<double>{});
   declare_parameter<double>("policy.seat_average_window_s", 0.0);
+  declare_parameter<double>("policy.seat_peak_to_peak_n", 0.0);
+  declare_parameter<int>("policy.seat_required_windows", 1);
+  declare_parameter<bool>("forward.estimate_top_stiffness", false);
+  declare_parameter<double>("forward.top_search_speed_mps", 0.01);
+  declare_parameter<double>("forward.top_candidate_gain_m_per_n_s", 0.001);
+  declare_parameter<double>("forward.top_stiffness_cap_n_per_m", 20000.0);
   for (const auto * name : {"policy.seat_hold_min_n", "policy.seat_hold_max_n"}) {
     declare_parameter<double>(name, 0.0);
   }
   declare_parameter<double>("tare.duration_s", 0.0);
   declare_parameter<bool>("tare.sliding", false);
+  declare_parameter<bool>("tare.mean_stability", false);
+  declare_parameter<bool>("tare.allow_degraded", true);
+  declare_parameter<std::string>("tare.trace_dir", "");
   declare_parameter<double>("tare.force_std_n", 0.5);
   declare_parameter<double>("tare.moment_std_nm", 0.05);
   declare_parameter<double>("tare.force_limit_n", 5.0);
@@ -170,9 +179,16 @@ void SurfaceAlignmentNode::read_config()
   policy_.forward = ForwardParams{};
   tare_duration_s_ = get_parameter("tare.duration_s").as_double();
   sliding_tare_ = get_parameter("tare.sliding").as_bool();
+  stable_tare_ = get_parameter("tare.mean_stability").as_bool();
+  allow_degraded_tare_ = get_parameter("tare.allow_degraded").as_bool();
+  tare_trace_dir_ = get_parameter("tare.trace_dir").as_string();
   tare_force_std_n_ = get_parameter("tare.force_std_n").as_double();
   tare_moment_std_nm_ = get_parameter("tare.moment_std_nm").as_double();
   tare_force_limit_n_ = get_parameter("tare.force_limit_n").as_double();
+  if (stable_tare_ && (tare_duration_s_ != 0.4 || tare_force_limit_n_ > 5.0 ||
+      tare_force_std_n_ > 2.0 || tare_moment_std_nm_ > 0.2)) {
+    throw std::invalid_argument("mean stability tare requires a 0.4 s window and an empty-load limit at most 5 N");
+  }
   valve_forward_m_ = get_parameter("valve.max_forward_m").as_double();
   valve_tension_n_ = get_parameter("valve.tension_limit_n").as_double();
   if (!std::isfinite(tare_duration_s_) || tare_duration_s_ < 0.0 ||
@@ -185,6 +201,19 @@ void SurfaceAlignmentNode::read_config()
     }
   }
   policy_.seat_average_window_s = get_parameter("policy.seat_average_window_s").as_double();
+  policy_.seat_peak_to_peak_n = get_parameter("policy.seat_peak_to_peak_n").as_double();
+  const auto windows = get_parameter("policy.seat_required_windows").as_int();
+  if (windows < 1 || windows > 10) { throw std::invalid_argument("invalid number of seat windows"); }
+  policy_.seat_required_windows = static_cast<unsigned int>(windows);
+  policy_.forward.estimate_top_stiffness = get_parameter("forward.estimate_top_stiffness").as_bool();
+  policy_.forward.top_search_speed_mps = get_parameter("forward.top_search_speed_mps").as_double();
+  policy_.forward.top_candidate_gain_m_per_n_s =
+    get_parameter("forward.top_candidate_gain_m_per_n_s").as_double();
+  policy_.forward.top_stiffness_cap_n_per_m = get_parameter("forward.top_stiffness_cap_n_per_m").as_double();
+  for (const auto val : {policy_.forward.top_search_speed_mps,
+      policy_.forward.top_candidate_gain_m_per_n_s, policy_.forward.top_stiffness_cap_n_per_m}) {
+    if (!std::isfinite(val) || val <= 0.0) { throw std::invalid_argument("invalid top suction candidate"); }
+  }
   const auto optional_double = [this](const char * name) -> std::optional<double> {
     const double value = get_parameter(name).as_double();
     if (value == 0.0) { return std::nullopt; }
