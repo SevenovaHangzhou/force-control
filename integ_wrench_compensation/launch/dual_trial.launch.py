@@ -31,6 +31,8 @@ def setup(context):
             namespace=LaunchConfiguration("output_namespace"),
             parameters=[{
                 "la77_recorder.enabled": True,
+                "la77_recorder.online_bias_policy": ParameterValue(
+                    LaunchConfiguration("online_bias_policy"), value_type=bool),
                 "la77_recorder.startup_no_contact_confirmed": ParameterValue(
                     LaunchConfiguration("startup_no_contact_confirmed"), value_type=bool),
                 "la77_recorder.side": side,
@@ -63,6 +65,7 @@ def setup(context):
         condition=IfCondition(LaunchConfiguration("start_feedback_bridge")),
         cmd=["python3", "-u", str(Path(get_package_share_directory("integ_wrench_compensation")) / "tools/bridge_la77_feedback.py"),
              "--runtime-log", PathJoinSubstitution([root, "python"]), "--dual",
+             "--include-velocity", LaunchConfiguration("online_bias_policy"),
              "--left-dynamics", LaunchConfiguration("left_dynamics"),
              "--right-dynamics", LaunchConfiguration("right_dynamics")],
         output="screen",
@@ -82,6 +85,7 @@ def generate_launch_description():
         DeclareLaunchArgument("left_dynamics", default_value=""),
         DeclareLaunchArgument("right_dynamics", default_value=""),
         DeclareLaunchArgument("require_independent_validation", default_value="true"),
+        DeclareLaunchArgument("online_bias_policy", default_value="true"),
         DeclareLaunchArgument("retain_bias_on_stream_reset", default_value="false"),
         DeclareLaunchArgument("left_bias_record", default_value=""),
         DeclareLaunchArgument("right_bias_record", default_value=""),

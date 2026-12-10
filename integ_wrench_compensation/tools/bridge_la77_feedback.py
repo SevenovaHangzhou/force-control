@@ -20,13 +20,14 @@ DUAL_TOPIC = "/la77_dual/retest/rt_feedback_1khz"
 RINGS = {"left": 18, "right": 26}
 
 
-def schema_for(sides, dynamic_configs=None):
+def schema_for(sides, dynamic_configs=None, include_velocity=False):
     fields = [
         ("ethercat_domain", ("process_data_age_ms",)),
         ("ethercat_master", ("link_up",)),
     ]
     for side in sides:
-        fields.extend((f"{side}_joint{axis}", ("position",)) for axis in range(1, 8))
+        joint_keys = ("position", "velocity") if include_velocity else ("position",)
+        fields.extend((f"{side}_joint{axis}", joint_keys) for axis in range(1, 8))
         fields.append((f"ethercat_slave_{RINGS[side]}", ("al_state",)))
         fields.append((f"{side}_wrist_force_sensor", (
         *(f"channel_{i}_raw" for i in range(1, 7)),
@@ -86,10 +87,10 @@ class SelectedDecoder:
 
 
 class OneKhzBridge(Node):
-    def __init__(self, reader_type, find_segments, dual=False, dynamic_configs=None):
+    def __init__(self, reader_type, find_segments, dual=False, dynamic_configs=None, include_velocity=False):
         super().__init__("la77_dual_recorder_1khz" if dual else "la77_left_recorder_1khz")
         self.sides = ("left", "right") if dual else ("left",)
-        self.schema = schema_for(self.sides, dynamic_configs)
+        self.schema = schema_for(self.sides, dynamic_configs, include_velocity)
         self.fields = tuple(f"{name}/{key}" for name, keys in self.schema for key in keys)
         self.counter_fields = {
             side: self.fields.index(f"{side}_wrist_force_sensor/sample_counter_raw")
@@ -235,6 +236,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-log", type=Path, default=Path.home() / "Runtime-LOG")
     parser.add_argument("--dual", action="store_true")
+    parser.add_argument("--include-velocity", choices=("true", "false"), default="false")
     parser.add_argument('--left-dynamics', default='')
     parser.add_argument('--right-dynamics', default='')
     args = parser.parse_args()
@@ -253,7 +255,8 @@ def main():
     executor = SingleThreadedExecutor()
     try:
         bridge = OneKhzBridge(ShmReader, segments, dual=args.dual,
-            dynamic_configs={'left': args.left_dynamics, 'right': args.right_dynamics})
+            dynamic_configs={'left': args.left_dynamics, 'right': args.right_dynamics},
+            include_velocity=args.include_velocity == 'true')
         executor.add_node(bridge)
         while not stopping.is_set():
             executor.spin_once(timeout_sec=.05)

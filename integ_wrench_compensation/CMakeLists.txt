@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(integ_wrench_compensation VERSION 0.1.0 LANGUAGES CXX)
+project(integ_wrench_compensation VERSION 0.2.0 LANGUAGES CXX)
 
 find_package(ament_cmake REQUIRED)
 find_package(Eigen3 REQUIRED)

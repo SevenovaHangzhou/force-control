@@ -23,6 +23,7 @@ WrenchCompensationNode::WrenchCompensationNode(const rclcpp::NodeOptions & optio
   declare_parameter<bool>("la77_recorder.require_independent_validation", false);
   declare_parameter<bool>("la77_recorder.startup_no_contact_confirmed", false);
   declare_parameter<bool>("la77_recorder.retain_bias_on_stream_reset", false);
+  declare_parameter<bool>("la77_recorder.online_bias_policy", false);
   declare_parameter<std::string>("la77_recorder.startup_bias_resource", "");
   declare_parameter<std::string>("la77_recorder.startup_bias_sha256", "");
   declare_parameter<std::vector<std::string>>("joint_names", std::vector<std::string>{});

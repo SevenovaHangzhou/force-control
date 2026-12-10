@@ -16,6 +16,7 @@
 #include "robot_system_interfaces/msg/domain_readiness.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "std_srvs/srv/trigger.hpp"
+#include "std_srvs/srv/set_bool.hpp"
 
 namespace integ_wrench_compensation
 {
@@ -38,6 +39,9 @@ private:
   void expire_input();
   void diagnostics();
   bool ready_now() const;
+  bool stationary_now() const;
+  void expire_refresh_permission();
+  void revoke_refresh_permission();
 
   rclcpp_lifecycle::LifecycleNode & node_;
   std::unique_ptr<CompensationBackend> backend_;
@@ -56,6 +60,10 @@ private:
   bool model_ok_{false};
   std::optional<std::uint32_t> counter_;
   std::int64_t last_stamp_{0};
+  std::int64_t stationary_from_stamp_{0};
+  Clock::time_point refresh_permission_until_{};
+  bool refresh_requested_{false};
+  bool online_bias_policy_{false};
   Wrench last_;
   bool has_net_{false};
   Clock::time_point ready_at_{};
@@ -68,6 +76,7 @@ private:
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr model_sub_;
   rclcpp::Subscription<robot_system_interfaces::msg::DomainReadiness>::SharedPtr ready_sub_;
   rclcpp::Service<Trigger>::SharedPtr capture_service_, validate_service_;
+  rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr refresh_service_;
   rclcpp::TimerBase::SharedPtr watchdog_, diag_timer_;
 };
 }  // namespace integ_wrench_compensation

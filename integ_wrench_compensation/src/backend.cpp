@@ -16,6 +16,7 @@
 
 #include "integ_wrench_compensation/detail/resources.hpp"
 #include "integ_wrench_compensation/detail/bias_record.hpp"
+#include "integ_wrench_compensation/detail/online_bias_policy.hpp"
 
 namespace integ_wrench_compensation
 {
@@ -135,13 +136,16 @@ public:
     sensor_name_(configuration.sensor_name), sensor_frame_(configuration.sensor_frame),
     joint_count_(configuration.joint_names.size()), records_directory_(std::move(records_directory)),
     require_independent_validation_(configuration.require_independent_validation),
-    retain_bias_(configuration.retain_bias_on_stream_reset)
+    retain_bias_(configuration.retain_bias_on_stream_reset),
+    online_bias_policy_(configuration.online_bias_policy)
   {
     if (const auto record = detail::load_startup_bias(configuration, identity_)) {
       bias_ = record->bias;
       bias_stamp_ns_ = record->stamp_ns;
       bias_gravity_force_ = record->gravity;
       restored_record_id_ = record->id;
+      bias_source_ = "restored_record";
+      ++bias_generation_;
       capture_result_ = "RESTORED_ACCEPTED_RECORD";
     }
   }
@@ -162,6 +166,12 @@ public:
     }
     if ((calibration_.formal || require_independent_validation_) && !validated_) {
       reason = validating_ ? "VALIDATING" : "NEEDS_INDEPENDENT_VALIDATION";
+      return false;
+    }
+    if (online_bias_policy_ && (!last_ || !detail::bias_is_current(
+        last_->stamp_ns - bias_stamp_ns_)))
+    {
+      reason = "BIAS_EXPIRED";
       return false;
     }
     reason.clear();
@@ -272,17 +282,22 @@ public:
       reason = "NO_FRESH_DATA";
     } else if (SteadyClock::now() - last_->received > kRequestFreshFor) {
       reason = "STALE_DATA";
-    } else if (bias_) {
+    } else if (mode == BiasCapture::OnlineRefresh && (!online_bias_policy_ || !bias_)) {
+      reason = "ONLINE_REFRESH_REQUIRES_STARTUP_BIAS";
+    } else if (bias_ && mode != BiasCapture::OnlineRefresh) {
       reason = "BIAS_ALREADY_FROZEN_FOR_SESSION";
     } else if (capturing_) {
       reason = "CAPTURE_IN_PROGRESS";
+    } else if (validating_) {
+      reason = "VALIDATION_IN_PROGRESS";
     } else if (!records_writable()) {
       // 记录存不下来的零偏不算数（见 update_capture）。先查，免得静止采完 5 s 才发现白采。
       reason = "RECORDS_DIRECTORY_NOT_WRITABLE";
     } else {
       capture_ = {};
       capture_.requested_stamp_ns = last_->stamp_ns;
-      capture_.quick = mode == BiasCapture::StartupQuick;
+      capture_.quick = mode == BiasCapture::StartupQuick && !online_bias_policy_;
+      capture_.refresh = mode == BiasCapture::OnlineRefresh;
       capturing_ = true;
       capture_result_ = "IN_PROGRESS";
       reason.clear();
@@ -291,14 +306,21 @@ public:
     return false;
   }
 
+  void cancel_bias_refresh() override
+  {
+    if (capturing_ && capture_.refresh) {
+      reject_capture("NO_CONTACT_PERMISSION_LOST");
+    }
+  }
+
   bool request_validation(std::string & reason) override
   {
     if (!bias_ || !last_ || SteadyClock::now() - last_->received > kRequestFreshFor) {
       reason = "NO_FRESH_BIASED_DATA";
       return false;
     }
-    if (validating_) {
-      reason = "VALIDATION_IN_PROGRESS";
+    if (capturing_ || validating_) {
+      reason = capturing_ ? "CAPTURE_IN_PROGRESS" : "VALIDATION_IN_PROGRESS";
       return false;
     }
     // 验证姿态的重力方向必须与取零偏时明显不同，否则质量和质心的误差显不出来。
@@ -343,7 +365,9 @@ public:
                std::to_string(samples);
       };
     const bool fresh = last_ && SteadyClock::now() - last_->received <= kRequestFreshFor;
-    const auto * net = fresh && net_wrench_ ? net_wrench_->data() : nullptr;
+    std::string qualification;
+    const bool current = fresh && qualified(generation_, qualification);
+    const auto * net = current && net_wrench_ ? net_wrench_->data() : nullptr;
     // Static readings can be inspected after bias capture without moving to a
     // validation pose. These diagnostic values never qualify a motion input.
     const bool preview_valid = fresh && bias_.has_value();
@@ -359,9 +383,16 @@ public:
       {"bias_age_s", bias_ && last_ ?
         tenths(static_cast<double>(last_->stamp_ns - bias_stamp_ns_) / static_cast<double>(kSecondNs)) :
         "unavailable"},
+      {"bias_generation", std::to_string(bias_generation_)},
+      {"bias_source", bias_ ? bias_source_ : "none"},
+      {"bias_stamp_ns", bias_ ? std::to_string(bias_stamp_ns_) : "unavailable"},
+      {"bias_validity", !bias_ ? "unavailable" :
+        (online_bias_policy_ && (!last_ || !detail::bias_is_current(
+          last_->stamp_ns - bias_stamp_ns_)) ? "expired" : "current")},
       {"bias_capture", capturing_ ?
         (capture_.quick ? "IN_PROGRESS samples=" + std::to_string(capture_.count) + "/5" :
-        progress(capture_.first_stamp_ns, capture_.count, kCaptureNs)) : capture_result_},
+        progress(capture_.first_stamp_ns, capture_.count,
+          capture_.refresh ? detail::kOnlineCaptureNs : kCaptureNs)) : capture_result_},
       {"last_bias_drop", last_bias_drop_},
       {"bias_drop_count", std::to_string(bias_drop_count_)},
       {"bias_retention", retain_bias_ ? "until_replaced" : "stream_session"},
@@ -406,6 +437,7 @@ private:
   struct Capture
   {
     bool quick{false};
+    bool refresh{false};
     std::int64_t requested_stamp_ns{0};
     std::int64_t first_stamp_ns{0};
     std::size_t count{0};
@@ -478,6 +510,9 @@ private:
     if (c.count == 0U) {
       c.first_stamp_ns = seen.stamp_ns;
       c.origin = seen.measured;
+      if (c.refresh) {
+        for (std::size_t i = 0; i < 6U; ++i) {c.origin[i] -= seen.gravity[i];}
+      }
       c.first_gravity_force = {seen.gravity[0], seen.gravity[1], seen.gravity[2]};
       c.position_min = seen.arm_positions;
       c.position_max = seen.arm_positions;
@@ -490,14 +525,16 @@ private:
       }
     }
     for (std::size_t axis = 0; axis < 6U; ++axis) {
-      const double delta = seen.measured[axis] - c.origin[axis];
+      const double residual = seen.measured[axis] - seen.gravity[axis];
+      const double delta = (c.refresh ? residual : seen.measured[axis]) - c.origin[axis];
       c.sum[axis] += delta;
       c.sum_squares[axis] += delta * delta;
-      c.sum_residual[axis] += seen.measured[axis] - seen.gravity[axis];
+      c.sum_residual[axis] += residual;
     }
     ++c.count;
     constexpr std::size_t quick_samples = 5;
-    if (c.quick ? c.count < quick_samples : seen.stamp_ns - c.first_stamp_ns < kCaptureNs) {
+    const auto duration_ns = c.refresh ? detail::kOnlineCaptureNs : kCaptureNs;
+    if (c.quick ? c.count < quick_samples : seen.stamp_ns - c.first_stamp_ns < duration_ns) {
       return;
     }
     if (!c.quick && c.count < kCaptureMinSamples) {
@@ -515,27 +552,48 @@ private:
     const double torque_std = *std::max_element(deviation.begin() + 3, deviation.end());
     const std::string summary = "samples=" + std::to_string(c.count) + " force_std_max_N=" +
       brief(force_std) + " torque_std_max_Nm=" + brief(torque_std);
-    if (force_std > kForceStdLimitN || torque_std > kTorqueStdLimitNm) {
+    const double force_limit = c.refresh ? 0.5 : kForceStdLimitN;
+    const double torque_limit = c.refresh ? 0.05 : kTorqueStdLimitNm;
+    const bool stable = force_std <= force_limit && torque_std <= torque_limit;
+    if (!stable && !c.refresh) {
       capturing_ = false;
       capture_result_ = "REJECTED:UNSTABLE " + summary;
       return;
     }
     // 没有存下记录就不算数：现场确认过的零偏必须能追溯。
+    const auto age_ns = seen.stamp_ns - bias_stamp_ns_;
+    Wrench6 change{};
+    if (c.refresh) {
+      for (std::size_t i = 0; i < 6U; ++i) {change[i] = bias[i] - (*bias_)[i];}
+    }
+    const bool accepted = stable && (!c.refresh || detail::bias_jump_allowed(change, age_ns));
+    const std::string outcome = accepted ? "OK" : (stable ? "BIAS_JUMP" : "UNSTABLE");
+    const std::string kind = c.refresh ? "online_bias_refresh" : "startup_bias";
     const std::string record =
-      std::string("{\"kind\":\"startup_bias\",\"accepted\":true,\"checks\":{\"no_contact\":true,") +
+      "{\"kind\":\"" + kind + "\",\"accepted\":" + (accepted ? "true" : "false") +
+      ",\"outcome\":\"" + outcome +
+      "\",\"checks\":{\"no_contact\":true," +
       "\"no_payload\":true,\"assembly_unchanged\":true,\"preheated\":true}," + record_identity() +
       ",\"first_stamp_ns\":" + std::to_string(c.first_stamp_ns) +
       ",\"last_stamp_ns\":" + std::to_string(seen.stamp_ns) +
       ",\"last_sample_counter\":" + std::to_string(seen.counter) +
       ",\"samples\":" + std::to_string(c.count) +
       ",\"bias\":[" + list(bias.data(), 6U, number) + "]" +
+      ",\"previous_bias\":" + (bias_ ? "[" + list(bias_->data(), 6U, number) + "]" : "null") +
+      ",\"delta\":[" + list(change.data(), 6U, number) + "]" +
+      ",\"previous_bias_age_ns\":" + (bias_ ? std::to_string(age_ns) : "null") +
       ",\"std\":[" + list(deviation.data(), 6U, number) + "]" +
       ",\"gravity_force_at_capture\":[" + list(c.first_gravity_force.data(), 3U, number) + "]" +
       ",\"arm_positions\":[" + list(seen.arm_positions.data(), seen.arm_positions.size(), number) + "]}";
-    if (!save_record("startup_bias", record)) {
+    if (!save_record(kind, record)) {
       return reject_capture("RECORD_NOT_SAVED");
     }
+    if (!accepted) {
+      return reject_capture(outcome);
+    }
     bias_ = bias;
+    bias_source_ = c.refresh ? "online_refresh" : "startup";
+    ++bias_generation_;
     bias_stamp_ns_ = seen.stamp_ns;
     bias_gravity_force_ = c.first_gravity_force;
     capturing_ = false;
@@ -665,6 +723,9 @@ private:
   std::string records_directory_;
   bool require_independent_validation_{false};
   bool retain_bias_{false};
+  bool online_bias_policy_{false};
+  std::uint64_t bias_generation_{0};
+  std::string bias_source_{"none"};
   std::string restored_record_id_{"none"};
   std::string last_interruption_{"none"};
   // Stream state and accepted bias have separate lifetimes.

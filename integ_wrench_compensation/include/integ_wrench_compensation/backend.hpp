@@ -23,6 +23,7 @@ struct BackendConfiguration
   std::string payload_resource;
   bool require_independent_validation{false};
   bool retain_bias_on_stream_reset{false};
+  bool online_bias_policy{false};
   std::string startup_bias_resource;
   std::string startup_bias_sha256;
 };
@@ -109,13 +110,14 @@ public:
   // 调用本入口即表示现场已确认：传感器已预热、机械臂静止、无外部接触和管线牵拉、
   // 未吸工件、装配未变。数据到达或数值稳定都不会触发采集。
   // 成功返回 true 并开始采集本轮零偏；拒绝时返回 false，reason 为原因码。
-  enum class BiasCapture {Standard, StartupQuick};
+  enum class BiasCapture {Standard, StartupQuick, OnlineRefresh};
   virtual bool request_bias_capture(
     std::string & reason, BiasCapture mode = BiasCapture::Standard) = 0;
   // 换到重力方向不同的静止姿态、保持同样的无接触条件后调用，开始独立验证。
   virtual bool request_validation(std::string & reason) = 0;
   // 供诊断显示的会话状态：键名稳定，值为字符串；不能代替 qualified()。
   virtual std::vector<std::pair<std::string, std::string>> session_status() const = 0;
+  virtual void cancel_bias_refresh() {}
   virtual bool preparation_active() const {return false;}
 };
 

@@ -1,0 +1,38 @@
+{
+  "sensor_frame": "right_ft_sensor_link",
+  "sensor_name": "right_wrist_force_sensor",
+  "sensor_serial": "2640145",
+  "ring_position": 26,
+  "mass_kg": 3.556105246925893,
+  "center_of_mass_sensor_m": [
+    0.01824832852374564,
+    -0.02402261525880235,
+    0.045457841386829914
+  ],
+  "runtime_urdf_sha256": "0caeb809772a39e7ed218e019093dbc011e43dd032bf1cbef809082c5aa13242",
+  "fit_approved": false,
+  "engineering_validation": {
+    "protocol": "8 training poses; fixed startup zero recalculated once; independent F03/F11",
+    "limits": {
+      "force_N": 5.0,
+      "torque_Nm": 3.0
+    },
+    "holdout_rms": {
+      "force_N": 0.6385252014265133,
+      "torque_Nm": 0.12591186378957103
+    },
+    "per_pose_rms": {
+      "F03": {
+        "force_N": 0.6750344680450704,
+        "torque_Nm": 0.11478995978023995
+      },
+      "F11": {
+        "force_N": 0.5995796431515846,
+        "torque_Nm": 0.1361817248351873
+      }
+    },
+    "capture_completed": "2026-12-05T07:36:49.679+08:00"
+  },
+  "source_plan_sha256": "acfe198b8d9303a5d109820f7c5bf9458b4494f5534fdea954f4bcf919d9b51d",
+  "source_observations_sha256": "85c9a72769f8bd97f6d17cf7f4e838580c0ad2ff35b61fac569a22743cc86d05"
+}

@@ -1,5 +1,6 @@
 #include "la77_recorder.hpp"
 #include "integ_wrench_compensation/detail/resources.hpp"
+#include "integ_wrench_compensation/detail/online_bias_policy.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -46,7 +47,9 @@ La77RecorderPath::La77RecorderPath(rclcpp_lifecycle::LifecycleNode & node)
   {
     throw std::runtime_error("wrong LA77 identity for this profile");
   }
+  online_bias_policy_ = node_.get_parameter("la77_recorder.online_bias_policy").as_bool();
   BackendConfiguration configuration;
+  configuration.online_bias_policy = online_bias_policy_;
   configuration.sensor_name = sensor_;
   configuration.sensor_frame = frame_;
   for (int i = 1; i <= 7; ++i) {
@@ -57,6 +60,11 @@ La77RecorderPath::La77RecorderPath(rclcpp_lifecycle::LifecycleNode & node)
   configuration.retain_bias_on_stream_reset = node_.get_parameter("la77_recorder.retain_bias_on_stream_reset").as_bool();
   configuration.startup_bias_resource = node_.get_parameter("la77_recorder.startup_bias_resource").as_string();
   configuration.startup_bias_sha256 = node_.get_parameter("la77_recorder.startup_bias_sha256").as_string();
+  if (online_bias_policy_ &&
+    (configuration.retain_bias_on_stream_reset || !configuration.startup_bias_resource.empty()))
+  {
+    throw std::runtime_error("ONLINE_BIAS_REQUIRES_FRESH_SESSION_CAPTURE");
+  }
   configuration.calibration_resource = file.string();
   configuration.model_resource = (file.parent_path() / "approved.urdf").string();
   configuration.payload_resource = (file.parent_path() / "payload_none.json").string();
@@ -97,6 +105,10 @@ La77RecorderPath::La77RecorderPath(rclcpp_lifecycle::LifecycleNode & node)
         result.message = "NO_FRESH_QUALIFIED_RECORDER_DATA";
         return;
       }
+      if (online_bias_policy_ && !stationary_now()) {
+        result.message = "WAITING_FOR_STATIONARY_JOINTS";
+        return;
+      }
       if (dynamics_ && (!dynamic_result_.stationary || reason_ == "DYNAMIC_PRIMING")) {
         result.message="DYNAMIC_PREPARATION_REQUIRES_STATIONARY"; return;
       }
@@ -114,7 +126,31 @@ La77RecorderPath::La77RecorderPath(rclcpp_lifecycle::LifecycleNode & node)
     [handle](const Trigger::Request::SharedPtr, Trigger::Response::SharedPtr response) {
       handle(true, *response);
     });
-  watchdog_ = node_.create_wall_timer(10ms, [this] {expire_input();});
+  if (online_bias_policy_) {
+    using Permission = std_srvs::srv::SetBool;
+    refresh_service_ = node_.create_service<Permission>("~/permit_bias_refresh",
+      [this](const Permission::Request::SharedPtr request, Permission::Response::SharedPtr result) {
+        expire_refresh_permission();
+        if (!request->data) {
+          revoke_refresh_permission();
+          result->success = true;
+          result->message = "REFRESH_PERMISSION_REVOKED";
+          return;
+        }
+        if (!ready_now() || !counter_ || Clock::now() - sample_at_ > MaxAge) {
+          result->message = "NO_FRESH_QUALIFIED_RECORDER_DATA";
+          return;
+        }
+        refresh_permission_until_ = Clock::now() + 500ms;
+        result->success = true;
+        result->message = refresh_requested_ ? "REFRESH_ALREADY_REQUESTED" :
+          "REFRESH_PERMISSION_GRANTED";
+      });
+  }
+  watchdog_ = node_.create_wall_timer(10ms, [this] {
+    expire_input();
+    expire_refresh_permission();
+  });
   diag_timer_ = node_.create_wall_timer(250ms, [this] {diagnostics();});
 }
 
@@ -138,6 +174,8 @@ void La77RecorderPath::deactivate()
 
 void La77RecorderPath::clear(const char * reason)
 {
+  revoke_refresh_permission();
+  stationary_from_stamp_ = 0;
   backend_->reset_session(++generation_);
   if (dynamics_) {dynamics_->reset();}
   counter_.reset();
@@ -171,6 +209,25 @@ void La77RecorderPath::description(const std_msgs::msg::String & msg)
 bool La77RecorderPath::ready_now() const
 {
   return active_ && model_ok_ && !session_.empty() && Clock::now() - ready_at_ < 2s;
+}
+
+bool La77RecorderPath::stationary_now() const
+{
+  return stationary_from_stamp_ != 0 && last_stamp_ - stationary_from_stamp_ >= 1'000'000'000;
+}
+
+void La77RecorderPath::expire_refresh_permission()
+{
+  if (refresh_permission_until_ != Clock::time_point{} && Clock::now() >= refresh_permission_until_) {
+    revoke_refresh_permission();
+  }
+}
+
+void La77RecorderPath::revoke_refresh_permission()
+{
+  refresh_permission_until_ = {};
+  refresh_requested_ = false;
+  backend_->cancel_bias_refresh();
 }
 
 void La77RecorderPath::receive(const State & msg)
@@ -227,9 +284,14 @@ void La77RecorderPath::receive(const State & msg)
   sample.sample_counter = counter;
   sample.generation = generation_;
   sample.positions.resize(7);
+  bool stationary = true;
   for (int i = 0; i < 7; ++i) {
     const auto axis = row(side_ + "_joint" + std::to_string(i + 1));
     sample.positions[static_cast<std::size_t>(i)] = axis ? value(*axis, "position") : NAN;
+    if (online_bias_policy_) {
+      const double speed = axis ? value(*axis, "velocity") : NAN;
+      stationary = stationary && std::abs(speed) <= detail::kStationaryVelocityRadS;
+    }
   }
   for (std::size_t i = 0; i < sample.measured_wrench.size(); ++i) {
     sample.measured_wrench[i] = value(*s, "channel_" + std::to_string(i + 1) + "_raw") / 10000.0;
@@ -239,6 +301,13 @@ void La77RecorderPath::receive(const State & msg)
     };
   if (!finite(sample.positions) || !finite(sample.measured_wrench)) {
     clear("SAMPLE_NOT_FINITE"); return;
+  }
+  expire_refresh_permission();
+  if (!stationary || (last_stamp_ && stamp - last_stamp_ > MaxAgeNs)) {
+    stationary_from_stamp_ = 0;
+    if (refresh_requested_) {backend_->cancel_bias_refresh();}
+  } else if (stationary_from_stamp_ == 0) {
+    stationary_from_stamp_ = stamp;
   }
   counter_ = counter;
   last_stamp_ = stamp;
@@ -269,11 +338,22 @@ void La77RecorderPath::receive(const State & msg)
     if (startup_bias_pending_ && Clock::now() > startup_bias_deadline_) {
       startup_bias_pending_ = false;
     }
-    if (startup_bias_pending_ && (!dynamics_ || dynamic_result_.stationary)) {
+    if (startup_bias_pending_ && (!online_bias_policy_ || stationary_now()) &&
+      (!dynamics_ || dynamic_result_.stationary))
+    {
       startup_bias_pending_ = false;
       std::string failure;
       if (!backend_->request_bias_capture(failure, CompensationBackend::BiasCapture::StartupQuick)) {
         RCLCPP_WARN(node_.get_logger(), "Startup bias capture rejected: %s", failure.c_str());
+      }
+    }
+    if (refresh_permission_until_ != Clock::time_point{} && !refresh_requested_ &&
+      stationary_now() && (!dynamics_ || dynamic_result_.stationary))
+    {
+      std::string failure;
+      refresh_requested_ = true;
+      if (!backend_->request_bias_capture(failure, CompensationBackend::BiasCapture::OnlineRefresh)) {
+        RCLCPP_WARN(node_.get_logger(), "Online bias refresh rejected: %s", failure.c_str());
       }
     }
     if (!backend_->qualified(generation_, reason_)) {has_net_ = false; return;}
@@ -334,6 +414,11 @@ void La77RecorderPath::diagnostics()
   };
   add("integration_wrench_valid", valid && !dynamics_ ? "true" : "false");
   add("compensation_mode", dynamics_ ? "dynamic_preview" : "static");
+  if (online_bias_policy_) {
+    add("online_bias_lifetime_s", std::to_string(detail::kBiasLifetimeNs / 1'000'000'000));
+    add("online_bias_permission", refresh_permission_until_ == Clock::time_point{} ? "false" : "true");
+    add("online_bias_stationary", stationary_now() ? "true" : "false");
+  }
   add("dynamic_preview_valid", valid && dynamics_ ? "true" : "false");
   if (dynamics_) {
     add("dynamic_config_id", dynamics_->id());
