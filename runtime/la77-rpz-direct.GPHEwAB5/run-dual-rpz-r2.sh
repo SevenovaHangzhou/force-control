@@ -11,6 +11,7 @@ case "${1:-}" in
 esac
 deployment="$HOME/Robot_sev/runtime/la77-rpz-v2-test"
 runtime="$deployment/runtime/la77-rpz-direct.GPHEwAB5"
+python3 "$stage/check_rpz_arm_policy.py" "$runtime" 20
 source "$HOME/Robot_sev/runtime/la77-admittance-chain-20261205/env.sh"
 source "$deployment/install/integ_surface_alignment/share/integ_surface_alignment/local_setup.bash"
 overlay="$stage/python-overlay"

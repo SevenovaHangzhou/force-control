@@ -43,7 +43,7 @@
       force_sign: -1.0
       target_force_n: 15.3
       force_deadband_n: 0.2
-      aligned_force_error_n: 0.6
+      aligned_force_error_n: 0.9
       force_limit_n: 35.0
       gain_m_per_n_s: 0.004
       max_speed_mps: 0.03
