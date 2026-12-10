@@ -1,0 +1,37 @@
+# Synthetic software test values only; not a robot configuration.
+/**:
+  ros__parameters:
+    wrench_topic: /alignment_test/net_wrench
+    pose_topic: /alignment_test/pose
+    input_frame: synthetic_sensor
+    cup_frame: synthetic_cup
+    reference_frame: synthetic_world
+    r_sc_m: [0.0, 0.0, 0.0]
+    q_c_s_xyzw: [0.0, 0.0, 0.0, 1.0]
+    input_timeout_ms: 200.0
+    pose_sync_tolerance_ms: 40.0
+    command_ttl_ms: 100.0
+    policy.gain_roll: 0.1
+    policy.gain_pitch: 0.1
+    policy.moment_deadband_roll: 0.05
+    policy.moment_deadband_pitch: 0.05
+    policy.axial_force_sign: 1.0
+    policy.contact_force_on: 2.0
+    policy.contact_force_off: 1.0
+    policy.axial_force_min: 3.0
+    policy.axial_force_max: 8.0
+    policy.axial_force_limit: 12.0
+    policy.lateral_force_max: 10.0
+    policy.moment_norm_max: 5.0
+    policy.aligned_moment_roll: 0.1
+    policy.aligned_moment_pitch: 0.1
+    policy.aligned_angular_speed: 0.01
+    policy.stable_duration_s: 0.2
+    policy.contact_loss_timeout_s: 0.1
+    policy.operation_timeout_s: 30.0
+    policy.max_dt_s: 0.2
+    policy.wrench_lowpass_hz: 10.0
+    policy.max_angular_speed: 0.1
+    policy.max_angular_acceleration: 1.0
+    policy.max_step_angle: 0.01
+    policy.max_cumulative_angle: 0.3
