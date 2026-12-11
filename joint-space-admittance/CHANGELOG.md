@@ -37,4 +37,3 @@
 | `s0-rt-review/evidence/isolated/` 里的合成原始数据和图 | 移除：用 `tools/generate_synthetic_capture.py` 可重现，保留分析结果 | 同上 |
 | `s0-rt-review/docs/00_三步状态.md` | 并入 [S0 的 README](s0-rt-review/README.md) | 同上 |
 | `s0-rt-review/docs/06_Claude审阅入口.md`、`evidence/field_pending/` | 移除：审阅分工说明和占位文件 | 同上 |
-
