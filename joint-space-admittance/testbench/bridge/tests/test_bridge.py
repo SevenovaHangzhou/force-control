@@ -149,7 +149,7 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         ws = await self.client.ws_connect("/ws")
         hello = json.loads((await ws.receive(timeout=2)).data)
         self.assertEqual((hello["type"], hello["protocol"]), ("hello", 1))
-        self.assertEqual(hello["capabilities"], {"sensor_torque": True, "motion": False, "admittance": False, "write": False})
+        self.assertEqual(hello["capabilities"], {"sensor_torque": True, "motion": False, "admittance": False, "write": False, "tau_ext_zeroed": False})
         self.assertEqual(hello["arms"]["right"]["joints"][0], "right_joint1")
         self.latest.put(joints_rolling_order(), 10.0)
         st = await self.recv(ws, "state")

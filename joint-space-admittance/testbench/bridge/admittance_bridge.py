@@ -11,12 +11,17 @@
           不需要 ROS，用来在任何电脑上验证页面和桥接
 
 依赖：Python 3.10+、aiohttp（工控机上已有 3.8.1）；真机模式另需 rclpy 和 control_msgs。
+已在工控机验证：Python 3.10.12、aiohttp 3.8.1、ROS 2 Humble。
+
+退出码：0 正常停止；3 真机数据源起不来，或只读自检没通过。
 """
 import argparse
 import asyncio
 import csv
 import json
 import math
+import signal
+import sys
 import threading
 import time
 from pathlib import Path
@@ -65,7 +70,7 @@ class Mapper:
         self.nm_per_permille = dict(nm_per_permille or {})
 
     def state(self, joints, t):
-        arms, enabled, faults = {}, [], []
+        arms, enabled, unknown, faults = {}, [], 0, []
         for side, names in ARMS.items():
             if not any(n in joints for n in names):
                 continue
@@ -81,7 +86,9 @@ class Mapper:
                 s = finite(v.get(IFACE["sensor_mnm"]))
                 ts.append(rnd(s / 1000.0, 4) if s is not None else None)
                 sw = finite(v.get(IFACE["status"]))
-                if sw is not None:
+                if sw is None:
+                    unknown += 1
+                else:
                     enabled.append((int(sw) & 0x6F) == 0x27)  # CiA402 Operation enabled
                 ec = finite(v.get(IFACE["error"]))
                 if ec:
@@ -92,8 +99,11 @@ class Mapper:
                           "tau_sensor": ts if any(x is not None for x in ts) else None,
                           "admittance": False}
         msg = {"type": "state", "t": round(t, 4), "arms": arms}
-        if enabled:
-            msg["enabled"] = all(enabled)
+        # 只要有一轴确认未使能就是 false；要报 true 必须每一轴的状态字都拿到了。其余情况不下结论。
+        if enabled and not all(enabled):
+            msg["enabled"] = False
+        elif enabled and unknown == 0:
+            msg["enabled"] = True
         if faults:
             msg["faults"] = faults
         other = {n: rnd(finite(joints[n].get(IFACE["position"]))) for n in OTHER_JOINTS if n in joints}
@@ -198,34 +208,134 @@ def run_replay(frames, latest, stop):
         lap += 1
 
 
-def run_ros(topic, latest, stop):
-    """订阅内部状态广播器。只创建订阅，不创建任何发布者、服务或动作客户端。"""
-    import rclpy
-    from control_msgs.msg import DynamicJointState
-    from rclpy.qos import QoSProfile, ReliabilityPolicy
+class RosSource:
+    """订阅内部状态广播器。整个进程在 ROS 图上只应该有一个订阅，别的什么都没有。
 
-    rclpy.init()
-    node = rclpy.create_node("admittance_bench_readonly_bridge")
-    seen = {"logged": False}
+    rclpy 的节点默认会带出两个发布者（/rosout、/parameter_events）和六个参数服务（含两个可写参数的服务）。
+    这里把它们全部关掉，并在启动后对照 ROS 图自检；发现任何发布者、服务或客户端就拒绝运行。
+    """
 
-    def cb(msg):
+    def __init__(self, topic, latest, graph_check_s=1.0, graph_give_up_s=6.0):
+        self.topic, self.latest = topic, latest
+        self.graph_check_s, self.graph_give_up_s = graph_check_s, graph_give_up_s
+        self.node, self.fatal, self.graph_ok, self._rclpy, self._ext, self._logged = None, None, None, None, (), False
+
+    def start(self):
+        """创建节点和订阅，并检查本进程通过 rclpy 创建的端点。失败抛 RuntimeError。"""
+        import rclpy
+        from control_msgs.msg import DynamicJointState
+        from rclpy.node import Node
+        from rclpy.qos import QoSProfile, ReliabilityPolicy
+
+        self._rclpy = rclpy
+        try:
+            from rclpy.executors import ExternalShutdownException
+            self._ext = (ExternalShutdownException,)
+        except ImportError:
+            pass
+
+        class _NullPublisher:
+            """占位：节点初始化时会无条件创建 /parameter_events 发布者，这里让它什么都不建。"""
+
+            def publish(self, *_a, **_k):
+                pass
+
+            def destroy(self):
+                pass
+
+        class ReadOnlyNode(Node):
+            def create_publisher(self, *_a, **_k):
+                return _NullPublisher()
+
+            def create_service(self, *_a, **_k):
+                raise RuntimeError("只读桥接不允许创建服务")
+
+            def create_client(self, *_a, **_k):
+                raise RuntimeError("只读桥接不允许创建服务客户端")
+
+        # 不让 rclpy 接管 SIGINT/SIGTERM：停止由主线程统一处理，避免 context 被关两次
+        try:
+            from rclpy.signals import SignalHandlerOptions
+            rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+        except ImportError:
+            rclpy.init()
+        try:
+            self.node = ReadOnlyNode("admittance_bench_readonly_bridge", enable_rosout=False, start_parameter_services=False)
+            self.node.create_subscription(DynamicJointState, self.topic, self._on_msg, QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE))
+            counts = {k: len(list(getattr(self.node, k))) for k in ("publishers", "subscriptions", "services", "clients")}
+            if counts != {"publishers": 0, "subscriptions": 1, "services": 0, "clients": 0}:
+                raise RuntimeError(f"只读自检失败：本节点创建的端点 = {counts}，应当只有 1 个订阅")
+        except Exception:
+            self.close()
+            raise
+        return self
+
+    def _on_msg(self, msg):
         joints = {}
         for name, iv in zip(msg.joint_names, msg.interface_values):
             joints[name] = dict(zip(iv.interface_names, iv.values))
-        if not seen["logged"]:
-            seen["logged"] = True
+        if not self._logged:
+            self._logged = True
             sample = next((n for n in ARMS["left"] + ARMS["right"] if n in joints), None)
-            node.get_logger().info(f"首帧：{len(joints)} 个关节；{sample} 的接口 = {sorted(joints.get(sample, {}))}")
+            self.node.get_logger().info(f"首帧：消息里 {len(joints)} 个条目（含传感器和诊断）；{sample} 的接口 = {sorted(joints.get(sample, {}))}")
         st = msg.header.stamp
-        latest.put(joints, st.sec + st.nanosec * 1e-9)
+        self.latest.put(joints, st.sec + st.nanosec * 1e-9)
 
-    node.create_subscription(DynamicJointState, topic, cb, QoSProfile(depth=5, reliability=ReliabilityPolicy.RELIABLE))
-    try:
-        while rclpy.ok() and not stop.is_set():
-            rclpy.spin_once(node, timeout_sec=0.2)
-    finally:
-        node.destroy_node()
-        rclpy.shutdown()
+    def check_graph(self):
+        """对照 ROS 图再查一遍（能看到 rcl 层自动创建的端点）。返回 None=图里还没发现本节点，True/False=结果。"""
+        n, ns = self.node.get_name(), self.node.get_namespace()
+        try:
+            got = {"publishers": self.node.get_publisher_names_and_types_by_node(n, ns),
+                   "subscriptions": self.node.get_subscriber_names_and_types_by_node(n, ns),
+                   "service_servers": self.node.get_service_names_and_types_by_node(n, ns),
+                   "service_clients": self.node.get_client_names_and_types_by_node(n, ns)}
+        except Exception:  # 节点还没出现在图里
+            return None
+        for k, v in got.items():
+            self.node.get_logger().info(f"ROS 图自检 {k} {[(a, list(b)) for a, b in v]}")
+        ok = not got["publishers"] and not got["service_servers"] and not got["service_clients"] and [a for a, _ in got["subscriptions"]] == [self.topic]
+        if not ok:
+            self.fatal = "只读自检失败：ROS 图里本节点不止一个订阅，已拒绝运行"
+            self.node.get_logger().error(self.fatal)
+        return ok
+
+    def run(self, stop, on_fatal=None):
+        """在工作线程里转。stop 置位、ROS 被外部关闭或自检失败时返回，并且只关一次。"""
+        t0 = time.monotonic()
+        try:
+            while not stop.is_set() and self._rclpy.ok():
+                self._rclpy.spin_once(self.node, timeout_sec=0.2)
+                age = time.monotonic() - t0
+                if self.graph_ok is None and age >= self.graph_check_s:
+                    self.graph_ok = self.check_graph()
+                    if self.graph_ok is None and age >= self.graph_give_up_s:
+                        self.graph_ok = False
+                        self.fatal = "只读自检失败：在 ROS 图里找不到本节点，无法确认端点，已拒绝运行"
+                        self.node.get_logger().error(self.fatal)
+                    if self.graph_ok is False:
+                        break
+        except self._ext:      # 别的地方把 ROS context 关了：正常收尾，不当作异常
+            pass
+        finally:
+            self.close()
+            if self.fatal and on_fatal:
+                on_fatal()
+
+    def close(self):
+        rclpy, node, self.node = self._rclpy, self.node, None
+        if rclpy is None:
+            return
+        self._rclpy = None
+        try:
+            if node is not None:
+                node.destroy_node()
+        except Exception:
+            pass
+        try:
+            if rclpy.ok():     # 已经被关过就不再关，避免 "rcl_shutdown already called"
+                rclpy.shutdown()
+        except Exception:
+            pass
 
 
 # ---------------------------------------------------------------- 网页与 WebSocket
@@ -257,7 +367,8 @@ def make_app(latest, web_dir, label, source, mapper=None, rate_hz=50, stale_s=0.
     mapper = mapper or Mapper()
     hello = {"type": "hello", "protocol": PROTOCOL, "rate_hz": rate_hz, "label": label, "source": source,
              "arms": {side: {"joints": ARMS[side], **LIMITS[side]} for side in ARMS},
-             "capabilities": {"sensor_torque": True, "motion": False, "admittance": False, "write": False}}
+             "capabilities": {"sensor_torque": True, "motion": False, "admittance": False, "write": False, "tau_ext_zeroed": False}}
+    rate = {"n": 0, "t": time.monotonic()}
 
     async def send_all(msg):
         data = json.dumps(msg, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -280,6 +391,11 @@ def make_app(latest, web_dir, label, source, mapper=None, rate_hz=50, stale_s=0.
             if seq == last_seq or watch.stale:
                 continue
             last_seq = seq
+            rate["n"] += 1
+            now = time.monotonic()
+            if now - rate["t"] >= 1.0:   # 实际转发速率：每来一帧新反馈发一条；来得比 200 Hz 还快时只发最新的
+                hello["rate_hz"] = round(rate["n"] / (now - rate["t"]), 1)
+                rate["n"], rate["t"] = 0, now
             msg = mapper.state(joints, clock.t(stamp))
             f = json.dumps(msg.get("faults", []))
             if f != faults:
@@ -344,20 +460,30 @@ def main():
     args = ap.parse_args()
 
     table = json.loads(Path(args.torque_table).read_text(encoding="utf-8")) if args.torque_table else None
-    latest, stop = Latest(), threading.Event()
+    latest, stop, ros = Latest(), threading.Event(), None
     if args.replay:
         frames = load_csv(args.replay)
-        worker = threading.Thread(target=run_replay, args=(frames, latest, stop), daemon=True)
+        worker = threading.Thread(target=run_replay, args=(frames, latest, stop), name="replay")
         label, source = f"桥接回放 {Path(args.replay).stem}", "replay"
     else:
-        worker = threading.Thread(target=run_ros, args=(args.topic, latest, stop), daemon=True)
+        try:
+            ros = RosSource(args.topic, latest).start()
+        except Exception as e:  # 没有 ROS 环境、或只读自检没过：不启动网页
+            print(f"无法启动真机数据源：{e}", file=sys.stderr)
+            return 3
+        # 自检失败时让主线程按正常的 SIGTERM 流程退出
+        worker = threading.Thread(target=ros.run, args=(stop, lambda: signal.raise_signal(signal.SIGTERM)), name="ros")
         label, source = "真机只读", "robot"
     worker.start()
     try:
         web.run_app(make_app(latest, args.web, label, source, Mapper(table)), host=args.host, port=args.port)
     finally:
         stop.set()
+        worker.join(timeout=5)   # 等数据源线程把节点销毁、ROS 关掉再退出
+        if worker.is_alive():
+            print("数据源线程 5 秒内没有退出", file=sys.stderr)
+    return 3 if ros is not None and ros.fatal else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
