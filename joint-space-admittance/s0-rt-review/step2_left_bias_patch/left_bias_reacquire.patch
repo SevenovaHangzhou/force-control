@@ -1,0 +1,209 @@
+diff --git a/src/integ_wrench_compensation/include/integ_wrench_compensation/detail/bias_record.hpp b/src/integ_wrench_compensation/include/integ_wrench_compensation/detail/bias_record.hpp
+index 51f0eb4..045e88b 100644
+--- a/src/integ_wrench_compensation/include/integ_wrench_compensation/detail/bias_record.hpp
++++ b/src/integ_wrench_compensation/include/integ_wrench_compensation/detail/bias_record.hpp
+@@ -7,8 +7,11 @@ namespace integ_wrench_compensation::detail
+ struct RestoredBias
+ {
+   std::array<double, 6> bias;
++  std::array<double, 6> deviation;
+   Vector3 gravity;
+   std::int64_t stamp_ns;
++  std::uint64_t generation;
++  std::size_t samples;
+   std::string id;
+ };
+ // Only an explicitly selected, hash-pinned accepted record can be restored.
+diff --git a/src/integ_wrench_compensation/src/backend.cpp b/src/integ_wrench_compensation/src/backend.cpp
+index dfec5e3..a9cb50d 100644
+--- a/src/integ_wrench_compensation/src/backend.cpp
++++ b/src/integ_wrench_compensation/src/backend.cpp
+@@ -33,6 +33,8 @@ constexpr std::int64_t kSecondNs = 1000000000LL;
+ constexpr std::int64_t kCaptureNs = 5 * kSecondNs;           // 至少采 5 s
+ constexpr std::size_t kCaptureMinSamples = 150;              // 且至少 150 个独立样本
+ constexpr std::int64_t kCaptureTimeoutNs = 15 * kSecondNs;   // 申请后 15 s 内必须完成
++constexpr std::int64_t kStartupQuickCaptureNs = 200000000LL; // 启动快采窗口不得短于 0.2 s
++constexpr std::size_t kStartupQuickMinSamples = 50;          // 防止少量偶然样本被接受
+ constexpr std::int64_t kSampleGapNs = 100000000LL;           // 采集/验证期间相邻样本间隔上限 0.1 s
+ constexpr double kPoseRangeRad = 0.002;                      // 期间任一关节的变化范围上限
+ constexpr double kForceStdLimitN = 0.25;                     // 任一力轴的标准差上限
+@@ -142,6 +144,10 @@ public:
+       bias_stamp_ns_ = record->stamp_ns;
+       bias_gravity_force_ = record->gravity;
+       restored_record_id_ = record->id;
++      bias_std_ = record->deviation;
++      bias_samples_ = record->samples;
++      bias_generation_ = record->generation;
++      bias_source_ = "restored_record";
+       capture_result_ = "RESTORED_ACCEPTED_RECORD";
+     }
+   }
+@@ -355,12 +361,17 @@ public:
+       {"tool_mass_kg", brief(calibration_.mass_kg)},
+       {"sample_rate_hz", fresh && rate_hz_ ? tenths(*rate_hz_) : "unavailable"},
+       {"bias_N_Nm", bias_ ? list(bias_->data(), 6U, brief) : "unavailable"},
++      {"bias_source", bias_ ? bias_source_ : "unavailable"},
++      {"bias_capture_stamp_ns", bias_ ? std::to_string(bias_stamp_ns_) : "unavailable"},
++      {"bias_capture_generation", bias_ ? std::to_string(bias_generation_) : "unavailable"},
++      {"bias_capture_samples", bias_ ? std::to_string(bias_samples_) : "unavailable"},
++      {"bias_capture_std_N_Nm", bias_ ? list(bias_std_.data(), 6U, brief) : "unavailable"},
+       // 零偏在本会话内固定不更新；已经用了多久，供现场判断温漂影响。
+       {"bias_age_s", bias_ && last_ ?
+         tenths(static_cast<double>(last_->stamp_ns - bias_stamp_ns_) / static_cast<double>(kSecondNs)) :
+         "unavailable"},
+       {"bias_capture", capturing_ ?
+-        (capture_.quick ? "IN_PROGRESS samples=" + std::to_string(capture_.count) + "/5" :
++        (capture_.quick ? progress(capture_.first_stamp_ns, capture_.count, kStartupQuickCaptureNs) :
+         progress(capture_.first_stamp_ns, capture_.count, kCaptureNs)) : capture_result_},
+       {"last_bias_drop", last_bias_drop_},
+       {"bias_drop_count", std::to_string(bias_drop_count_)},
+@@ -496,8 +507,10 @@ private:
+       c.sum_residual[axis] += seen.measured[axis] - seen.gravity[axis];
+     }
+     ++c.count;
+-    constexpr std::size_t quick_samples = 5;
+-    if (c.quick ? c.count < quick_samples : seen.stamp_ns - c.first_stamp_ns < kCaptureNs) {
++    if (c.quick ?
++      (seen.stamp_ns - c.first_stamp_ns < kStartupQuickCaptureNs || c.count < kStartupQuickMinSamples) :
++      seen.stamp_ns - c.first_stamp_ns < kCaptureNs)
++    {
+       return;
+     }
+     if (!c.quick && c.count < kCaptureMinSamples) {
+@@ -538,6 +551,10 @@ private:
+     bias_ = bias;
+     bias_stamp_ns_ = seen.stamp_ns;
+     bias_gravity_force_ = c.first_gravity_force;
++    bias_std_ = deviation;
++    bias_samples_ = c.count;
++    bias_generation_ = generation_;
++    bias_source_ = "live_no_contact_capture";
+     capturing_ = false;
+     capture_result_ = "OK " + summary;
+     last_bias_drop_ = "none";
+@@ -675,6 +692,10 @@ private:
+   bool validated_{false};
+   std::optional<Wrench6> bias_;
+   std::int64_t bias_stamp_ns_{0};
++  Wrench6 bias_std_{};
++  std::size_t bias_samples_{0};
++  std::uint64_t bias_generation_{0};
++  std::string bias_source_{"none"};
+   Vector3 bias_gravity_force_{};
+   Capture capture_;
+   Validation validation_;
+diff --git a/src/integ_wrench_compensation/src/bias_record.cpp b/src/integ_wrench_compensation/src/bias_record.cpp
+index f96bb15..fd47d3e 100644
+--- a/src/integ_wrench_compensation/src/bias_record.cpp
++++ b/src/integ_wrench_compensation/src/bias_record.cpp
+@@ -30,12 +30,27 @@ std::optional<RestoredBias> load_startup_bias(
+   if (values.type != Json::Type::Array || values.array.size() != 6) {throw std::runtime_error("BIAS_VECTOR_INVALID");}
+   RestoredBias result;
+   for (std::size_t i = 0; i < 6; ++i) {result.bias[i] = values.array[i].as_number("bias");}
++  const auto & deviation = record.at("std");
++  if (deviation.type != Json::Type::Array || deviation.array.size() != 6) {
++    throw std::runtime_error("BIAS_STD_VECTOR_INVALID");
++  }
++  for (std::size_t i = 0; i < 6; ++i) {
++    result.deviation[i] = deviation.array[i].as_number("std");
++  }
+   result.gravity = record.at("gravity_force_at_capture").as_vector3("gravity_force_at_capture");
+   const double stamp = record.at("last_stamp_ns").as_number("last_stamp_ns");
+   if (!(stamp > 0 && stamp < 9223372036854775808.0) || std::floor(stamp) != stamp) {
+     throw std::runtime_error("BIAS_RECORD_TIME_INVALID");
+   }
+   result.stamp_ns = static_cast<std::int64_t>(stamp);
++  const double generation = record.at("generation").as_number("generation");
++  const double samples = record.at("samples").as_number("samples");
++  if (!(generation >= 0 && std::floor(generation) == generation) ||
++    !(samples > 0 && std::floor(samples) == samples)) {
++    throw std::runtime_error("BIAS_RECORD_COUNTS_INVALID");
++  }
++  result.generation = static_cast<std::uint64_t>(generation);
++  result.samples = static_cast<std::size_t>(samples);
+   result.id = "sha256:" + hash;
+   return result;
+ }
+diff --git a/src/integ_wrench_compensation/test/test_backend.cpp b/src/integ_wrench_compensation/test/test_backend.cpp
+index 45ca56c..bfa02e9 100644
+--- a/src/integ_wrench_compensation/test/test_backend.cpp
++++ b/src/integ_wrench_compensation/test/test_backend.cpp
+@@ -1129,6 +1129,30 @@ TEST(Session, RestorePinnedRecordPreservesPrecisionAndValidationRequirement)
+   EXPECT_FALSE(strict->qualified(8, reason)); EXPECT_EQ(reason, "NEEDS_INDEPENDENT_VALIDATION");
+ }
+ 
++TEST(Session, StartupQuickUsesAtLeastPointTwoSecondsAndReportsProvenance)
++{
++  Workspace workspace;
++  auto config = workspace.configuration();
++  std::string reason;
++  const auto backend = iw::create_backend(config, reason);
++  ASSERT_NE(backend, nullptr) << reason;
++  backend->reset_session(42);
++  Feeder feeder{*backend}; feeder.generation = 42;
++  feeder.feed(kHome);
++  ASSERT_TRUE(backend->request_bias_capture(reason, iw::CompensationBackend::BiasCapture::StartupQuick))
++    << reason;
++  feeder.feed_for(kHome, 0.19);
++  EXPECT_FALSE(backend->qualified(42, reason));
++  EXPECT_EQ(reason, "CAPTURING_BIAS");
++  feeder.feed_for(kHome, 0.02);
++  ASSERT_TRUE(backend->qualified(42, reason)) << reason;
++  EXPECT_EQ(status(*backend, "bias_source"), "live_no_contact_capture");
++  EXPECT_EQ(status(*backend, "bias_capture_generation"), "42");
++  EXPECT_GE(std::stoul(status(*backend, "bias_capture_samples")), 100U);
++  EXPECT_NE(status(*backend, "bias_capture_stamp_ns"), "unavailable");
++  EXPECT_NE(status(*backend, "bias_capture_std_N_Nm"), "unavailable");
++}
++
+ TEST(Session, RestoreRejectsHashAndResourceIdentityMismatch)
+ {
+   Workspace workspace;
+diff --git a/start-left-net.sh b/start-left-net.sh
+index 0587d32..bcc5aef 100644
+--- a/start-left-net.sh
++++ b/start-left-net.sh
+@@ -1,8 +1,36 @@
+ #!/usr/bin/env bash
+-set -eo pipefail
++set -euo pipefail
+ root="$HOME/Robot_sev/runtime/<deployment>"
+-bias="$root/left-a10-startup-bias.json"
+-exec bash "$root/start-net.sh" arms:=left startup_no_contact_confirmed:=false \
+-  require_independent_validation:=false retain_bias_on_stream_reset:=true \
+-  left_bias_record:="$bias" \
+-  left_bias_sha256:=9a6cd1156148601d499c512aa6d940477c4cb4dec84822c49afaec55a05a8388
++
++usage() {
++  echo "usage: LA77_NO_CONTACT_CONFIRMED=YES $0 [--capture-live]" >&2
++  echo "       $0 --use-recorded-bias" >&2
++}
++
++mode="${1:---capture-live}"
++case "$mode" in
++  --capture-live)
++    [[ $# -eq 0 || $# -eq 1 ]] || { usage; exit 2; }
++    if [[ "${LA77_NO_CONTACT_CONFIRMED:-}" != YES ]]; then
++      echo "Refusing left LA77 bias capture: set LA77_NO_CONTACT_CONFIRMED=YES only after confirming no contact, no payload, unchanged assembly and warm-up." >&2
++      exit 64
++    fi
++    # Default path: a fresh session bias. Do not retain or restore an old record.
++    exec bash "$root/start-net.sh" arms:=left startup_no_contact_confirmed:=true \
++      require_independent_validation:=false retain_bias_on_stream_reset:=false \
++      left_bias_record:="" left_bias_sha256:=""
++    ;;
++  --use-recorded-bias)
++    [[ $# -eq 1 ]] || { usage; exit 2; }
++    # Explicit emergency/diagnostic fallback only. Diagnostics report the restored source.
++    bias="$root/left-a10-startup-bias.json"
++    exec bash "$root/start-net.sh" arms:=left startup_no_contact_confirmed:=false \
++      require_independent_validation:=false retain_bias_on_stream_reset:=true \
++      left_bias_record:="$bias" \
++      left_bias_sha256:=9a6cd1156148601d499c512aa6d940477c4cb4dec84822c49afaec55a05a8388
++    ;;
++  *)
++    usage
++    exit 2
++    ;;
++esac
+
