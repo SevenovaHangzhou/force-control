@@ -65,6 +65,12 @@ std::string validate_params(const Params & p)
   }
   const auto forward_error = validate_forward_params(p.forward);
   if (!forward_error.empty()) { return forward_error; }
+  if (p.seat_required_windows < 1 || p.seat_required_windows > 10 ||
+      !std::isfinite(p.seat_peak_to_peak_n) || p.seat_peak_to_peak_n < 0.0 ||
+      p.seat_required_windows * p.seat_average_window_s >= p.operation_timeout_s ||
+      (p.seat_required_windows > 1 && p.seat_average_window_s <= 0.0)) {
+    return "invalid seat stability window";
+  }
   if (!std::isfinite(p.gain_roll) || p.gain_roll == 0.0 ||
       !std::isfinite(p.gain_pitch) || p.gain_pitch == 0.0) {
     return "gains must be finite, nonzero and have commissioned signs";
@@ -244,6 +250,14 @@ void Core::reset()
 {
   result_ = Result{};
   seat_samples_.clear();
+  offset_at_4n_.reset();
+  previous_compression_.reset();
+  previous_search_offset_.reset();
+  effective_gain_ = params_.forward.estimate_top_stiffness ?
+    std::copysign(std::min(std::abs(params_.forward.gain_m_per_n_s),
+    params_.forward.top_candidate_gain_m_per_n_s), params_.forward.gain_m_per_n_s) :
+    params_.forward.gain_m_per_n_s;
+  result_.forward_gain_m_per_n_s = effective_gain_;
   pending_forward_.clear();
   tension_limit_n_ = valve_forward_budget_m_ = valve_max_forward_m_ = 0.0;
   valve_position_.reset();
@@ -369,6 +383,31 @@ Result Core::step(const Input & input)
   } else if (axial <= params_.contact_force_off) {
     contact_ = false;
   }
+  if (searching && params_.forward.estimate_top_stiffness) {
+    const auto crossing_offset = [&](double threshold) {
+        const double fraction = (threshold - *previous_compression_) /
+          (axial_compression - *previous_compression_);
+        return *previous_search_offset_ + fraction * (forward_offset - *previous_search_offset_);
+      };
+    if (axial_compression < 4.0) { offset_at_4n_.reset(); }
+    if (previous_compression_ && *previous_compression_ < 4.0 && axial_compression >= 4.0) {
+      offset_at_4n_ = crossing_offset(4.0);
+    }
+    if (offset_at_4n_ && previous_compression_ &&
+        *previous_compression_ < 10.0 && axial_compression >= 10.0) {
+      const auto & forward = params_.forward;
+      const double displacement = crossing_offset(10.0) - *offset_at_4n_;
+      const double stiffness = displacement >= 0.0003 ?
+        std::min(6.0 / displacement, forward.top_stiffness_cap_n_per_m) :
+        forward.top_stiffness_cap_n_per_m;
+      result_.contact_stiffness_n_per_m = stiffness;
+      effective_gain_ = std::copysign(std::min(std::abs(effective_gain_),
+          0.3 / (stiffness * forward.delay_estimate_s)), effective_gain_);
+      result_.forward_gain_m_per_n_s = effective_gain_;
+    }
+    previous_compression_ = axial_compression;
+    previous_search_offset_ = forward_offset;
+  }
   if (searching) {
     contact_cycles_ = axial >= params_.contact_force_on ? contact_cycles_ + 1 : 0;
     contact_ = contact_cycles_ >= 2;
@@ -429,26 +468,30 @@ Result Core::step(const Input & input)
     bool seated = false;
     if (params_.seat_average_window_s > 0.0 &&
         (result_.phase == Phase::ALIGNING || result_.phase == Phase::ALIGNED_CANDIDATE)) {
-      // Integrate over the full window so irregular sample timing does not bias the mean.
-      seat_samples_.emplace_back(input.now, axial_compression);
-      const double cutoff = input.now - params_.seat_average_window_s;
-      while (seat_samples_.size() > 1 && seat_samples_[1].first <= cutoff) {
+      seat_samples_.emplace_back(input.now, std::array<double, 1>{axial_compression});
+      const double width = params_.seat_average_window_s;
+      const double oldest = input.now - params_.seat_required_windows * width;
+      while (seat_samples_.size() > 1 && seat_samples_[1].first <= oldest) {
         seat_samples_.pop_front();
       }
       result_.seat_mean_force_n.reset();
-      if (seat_samples_.size() > 1 && seat_samples_.front().first <= cutoff) {
-        double area = 0.0;
-        for (std::size_t i = 1; i < seat_samples_.size(); ++i) {
-          const auto [t0, f0] = seat_samples_[i - 1];
-          const auto [t1, f1] = seat_samples_[i];
-          const double start = std::max(t0, cutoff);
-          const double force_at_start = f0 + (f1 - f0) * (start - t0) / (t1 - t0);
-          area += (force_at_start + f1) * 0.5 * (t1 - start);
+      result_.seat_peak_to_peak_n.reset();
+      result_.seat_valid_windows = 0;
+      for (unsigned int i = 0; i < params_.seat_required_windows; ++i) {
+        const double end = input.now - i * width;
+        const auto stats = summarize(seat_samples_, end - width, end);
+        if (!stats) { break; }
+        if (i == 0) {
+          result_.seat_mean_force_n = stats->mean[0];
+          result_.seat_peak_to_peak_n = stats->range[0];
         }
-        result_.seat_mean_force_n = area / params_.seat_average_window_s;
-        seated = *result_.seat_mean_force_n >= params_.axial_force_min &&
-          *result_.seat_mean_force_n <= params_.axial_force_max;
+        if (stats->mean[0] < params_.axial_force_min || stats->mean[0] > params_.axial_force_max ||
+            (params_.seat_peak_to_peak_n > 0.0 && stats->range[0] > params_.seat_peak_to_peak_n)) {
+          break;
+        }
+        ++result_.seat_valid_windows;
       }
+      seated = result_.seat_valid_windows == params_.seat_required_windows;
     } else if (result_.phase == Phase::ALIGNING) {
       const bool in_band =
         std::abs(axial_compression - forward.target_force_n) <= forward.aligned_force_error_n;
@@ -544,7 +587,7 @@ Result Core::step(const Input & input)
     result_.forward_pending_m = std::max(0.0, pending) * p.follow_ratio;
     result_.forward_force_pred_n = filtered_forward_ +
       p.stiffness_n_per_m * result_.forward_pending_m;
-    double desired_forward = p.gain_m_per_n_s *
+    double desired_forward = (searching ? p.gain_m_per_n_s : effective_gain_) *
       deadzone(p.target_force_n - result_.forward_force_pred_n, p.force_deadband_n);
     if (p.rotation_feedforward && !searching && contact_) {
       desired_forward += p.rotation_feedforward_gain *
@@ -554,7 +597,9 @@ Result Core::step(const Input & input)
     if (!std::isfinite(desired_forward)) {
       fail("NONFINITE_FORWARD_CORRECTION"); return result_;
     }
-    const double limit = std::min(p.max_speed_mps, p.max_step_m / input.dt);
+    const double speed_cap = searching && p.estimate_top_stiffness ?
+      std::min(p.top_search_speed_mps, p.max_speed_mps) : p.max_speed_mps;
+    const double limit = std::min(speed_cap, p.max_step_m / input.dt);
     forward_max_change = p.max_acceleration_mps2 * input.dt;
     const double bounded = std::clamp(desired_forward, -limit, limit);
     next_forward_velocity = forward_velocity_ +

@@ -1,11 +1,14 @@
 # RPZ执行流
 
+> 2026-12-11 新增 r2.4-field 现场滑动去皮候选。双臂使用 0.2 s 标准差滑窗，最多等待 2 s。 [r2.4-field 版本说明](docs/versions/r2.4-field.md)
+
 ## 当前版本
 
 **RPZ 2.0 r2.3** 支持双臂各贴一个箱子。先贴好、已吸附或无箱的一侧减速保持，对侧继续。双臂区分贴稳进入窗 13–17 N 与保持窗 11–19 N，合并结果带双侧结局和分段数据。分臂使用 20 或 30 mm/s，双臂联调用 20 mm/s。工控机隔离验证通过，双臂实机贴合与吸附待验收。 [r2.3 发布与代码包](https://github.com/SevenovaHangzhou/force-control/releases/tag/rpz-2.0-r2.3)
 
 | 版本 | 优化方向 |
 | --- | --- |
+| [r2.4-field（候选）](docs/versions/r2.4-field.md) | 双臂采用 0.2 s 标准差滑窗，最多等待 2 s |
 | [r2.3](docs/versions/r2.3.md) | 分开贴稳与保持判据，新增 PARTIAL、按侧吸附确认和分段数据 |
 | [r2.2](docs/versions/r2.2.md) | 接入双臂联合执行器和联合停稳回执 |
 | [r2.1](docs/versions/r2.1.md) | 停用 15 Hz 低通并完成工控机验证 |

@@ -321,3 +321,60 @@ TEST(Rpz, ContinuousSearchStopsWithoutBoxAndPreservesWrenchGuard)
   Trial overload(p);
   EXPECT_EQ(overload.tick(100, 0, 100, .02).phase, sa::Phase::FAULT);
 }
+
+TEST(Rpz, TwoIndependentWindowsRejectForceRipple)
+{
+  auto p = parameters();
+  p.forward.continuous_search = true;
+  p.forward.stop_on_stable_force = true;
+  p.forward.approach_offset_limit_m = 0.06;
+  p.forward.target_force_n = 15.3;
+  p.forward.force_limit_n = p.axial_force_limit = 35.;
+  p.contact_force_on = 10.;
+  p.contact_force_off = 2.;
+  p.axial_force_min = 13.;
+  p.axial_force_max = 17.;
+  p.seat_average_window_s = 0.2;
+  p.seat_required_windows = 2;
+  p.seat_peak_to_peak_n = 5.;
+  p.wrench_lowpass_hz = 0.;
+  Trial t(p);
+  for (int i = 0; i < 35; ++i) {
+    const double force = i % 2 ? 11. : 19.;
+    EXPECT_NE(t.tick(force, 0., force, .02).phase, sa::Phase::ALIGNED_CANDIDATE);
+  }
+  ASSERT_TRUE(t.core.result().seat_peak_to_peak_n);
+  EXPECT_NEAR(*t.core.result().seat_peak_to_peak_n, 8., 1e-8);
+  for (int i = 0; i < 9; ++i) {
+    EXPECT_NE(t.tick(15., 0., 15., .02).phase, sa::Phase::ALIGNED_CANDIDATE);
+  }
+  for (int i = 0; i < 21; ++i) { t.tick(15., 0., 15., .02); }
+  EXPECT_EQ(t.core.result().phase, sa::Phase::ALIGNED_CANDIDATE);
+}
+
+TEST(Rpz, TopStiffnessUsesMeasuredTravelAndOnlyReducesGain)
+{
+  auto p = parameters();
+  p.forward.continuous_search = true;
+  p.forward.stop_on_stable_force = true;
+  p.forward.approach_offset_limit_m = 0.06;
+  p.forward.target_force_n = 15.3;
+  p.forward.force_limit_n = p.axial_force_limit = 35.;
+  p.forward.gain_m_per_n_s = .002;
+  p.forward.estimate_top_stiffness = true;
+  p.forward.axis_reference = {0., 0., -1.};
+  p.contact_force_on = 10.;
+  p.contact_force_off = 2.;
+  p.axial_force_min = 13.;
+  p.axial_force_max = 17.;
+  p.seat_average_window_s = .2;
+  p.wrench_lowpass_hz = 0.;
+  Trial t(p);
+  for (int i = 0; i <= 11; ++i) {
+    t.position[2] = -i / 3000.;
+    t.tick(i, 0., i, .02);
+  }
+  ASSERT_TRUE(t.core.result().contact_stiffness_n_per_m);
+  EXPECT_NEAR(*t.core.result().contact_stiffness_n_per_m, 3000., 1e-6);
+  EXPECT_NEAR(t.core.result().forward_gain_m_per_n_s, .0004, 1e-10);
+}

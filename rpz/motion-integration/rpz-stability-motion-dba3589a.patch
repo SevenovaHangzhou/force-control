@@ -1,0 +1,759 @@
+diff --git a/deployment/admittance_exec.py b/deployment/admittance_exec.py
+index 0e0da88..6d7a4db 100644
+--- a/deployment/admittance_exec.py
++++ b/deployment/admittance_exec.py
+@@ -7,6 +7,10 @@
+ - AdmittanceSession（Motion 内）：订阅力学节点的吸盘系六维力，去皮、按 force_contact.ContactCore 判断，
+   驱动 Follower、开阀、确认吸附，并发布 /motion/force/state 供监控前后端显示。
+ """
++import csv
++from collections import deque
++from pathlib import Path
++import tempfile
+ import json
+ import math
+ import threading
+@@ -215,16 +219,19 @@ class AdmittanceSession:
+     host 提供：check()（被取消时抛异常）、open_valve(side) → 阀回读成功的 ROS 时间 ns（失败抛异常）、
+     suction_reached(side)、event(dict)。实机由执行进程（executor_process）承载，mock 由 Motion 承载。"""
+ 
+-    def __init__(self, host, line, sides, config=None):
++    def __init__(self, host, line, sides, config=None, grasp_modes=None, history=None):
+         self.host = host
+         self.config = config or load_config()
+         self.line = line
+         self.sides = tuple(sorted(sides))
+         self.lock = threading.RLock()
+         policy, forward = self.config['policy'], self.config['forward']
++        grasp_modes = grasp_modes or {}
++        self.trace_samples = {s: deque((history or {}).get(s, ()), maxlen=4096) for s in self.sides}
+         # 首触前搜索预算取本侧规划的贴近行程（用户方案：P 起最多 10 cm；力控默认 60 mm 是按其 5 cm 预接触另留 1 cm 余量定的）
+         self.cores = {s: ContactCore(policy, dict(forward, approach_offset_limit_m=float(
+-            line['per_side'][s]['distances'][-1] - line['per_side'][s]['distances'][0])), self.config['valve']) for s in self.sides}
++            line['per_side'][s]['distances'][-1] - line['per_side'][s]['distances'][0]),
++            estimate_top_stiffness=grasp_modes.get(s) == 2), self.config['valve']) for s in self.sides}
+         self.tares = {s: Tare(self.config['tare'], bias_applied=False) for s in self.sides}
+         self.outcome = {s: dict(state='WAIT_TARE', reason='', contact=False, seated=False, suction=False,
+                                 valve_opened=False, stop_distance_m=None, contact_distance_m=None) for s in self.sides}
+@@ -236,7 +243,7 @@ class AdmittanceSession:
+         self.valve_threads = []
+ 
+     # —— 输入 ——
+-    def on_wrench(self, side, stamp_ns, sensor_frame_wrench, bias_applied):
++    def on_wrench(self, side, stamp_ns, sensor_frame_wrench, bias_applied, pose=None):
+         """力学节点的样本（传感器原点与轴、已补偿工具重力，未去皮）。在 ROS 回调线程里调用；按力控配置换到吸盘系。"""
+         if side not in self.sides:
+             return
+@@ -246,18 +253,22 @@ class AdmittanceSession:
+             self.tares[side].bias_applied = bias_applied
+             self.last_sample[side] = (stamp_ns, w, time.monotonic())
+             tare = self.tares[side]
++            if self.follower is None:
++                self.trace_samples[side].append((stamp_ns, np.r_[w, pose if pose is not None else [None]*7]))
++                while self.trace_samples[side] and self.trace_samples[side][0][0] < stamp_ns - 4*NS:
++                    self.trace_samples[side].popleft()
+             if not tare.ready:
+                 if self.outcome[side]['state'] == 'TARING':
+                     error = validate_wrench(self.config['policy'], w) if bias_applied else ''
+                     if error:
+                         tare.error = error
+-                    tare.add(stamp_ns / NS, w, self.config['input_timeout_s'])
++                    tare.add(stamp_ns / NS, w, self.config['input_timeout_s'], pose)
+                 return
+             if self.follower is None or self.outcome[side]['state'] in ('DONE',):
+                 return
+-            self._step(side, stamp_ns, w - tare.mean)
++            self._step(side, stamp_ns, w - tare.mean, pose)
+ 
+-    def _step(self, side, stamp_ns, w):
++    def _step(self, side, stamp_ns, w, pose):
+         core = self.cores[side]
+         previous = self.last_step.get(side)
+         offset = self.follower.progress_at(stamp_ns)[side][0]
+@@ -274,10 +285,15 @@ class AdmittanceSession:
+             self._terminal(side, 'FORCE_INPUT_STALE', fault=True)
+             return
+         # 力控按固定 20 ms 节拍更新；DDS 送达有抖动，按节拍计速度增量（每步位移上限 0.4 mm 也按节拍）
+-        result = core.step(stamp_ns / NS, min(dt, self.config['update_period_s']), w, offset)
++        # For top suction, a larger downward travel is a smaller measured base Z.
++        measured = -pose[2] if core.top and pose is not None else None
++        result = core.step(stamp_ns / NS, min(dt, self.config['update_period_s']), w, offset, measured)
+         record = self.outcome[side]
+         record.update(axial_n=result.axial_n, seat_mean_n=result.seat_mean_force_n, phase=result.phase, reason=result.reason,
+-                      progress_m=offset, command_mps=result.forward_velocity_mps)
++                      progress_m=offset, command_mps=result.forward_velocity_mps,
++                       seat_peak_to_peak_n=result.seat_peak_to_peak_n, seat_valid_windows=result.seat_valid_windows,
++                       contact_stiffness_n_per_m=result.contact_stiffness_n_per_m,
++                       forward_gain_m_per_n_s=result.forward_gain_m_per_n_s)
+         for event in result.events:
+             self._event(side, event, stamp_ns, offset, result)
+         if result.phase == FAULT:
+@@ -349,6 +365,23 @@ class AdmittanceSession:
+                     self._terminal(side, 'ENDED_BY_SUCTION')
+ 
+     # —— 主流程 ——
++    def save_tare_trace(self, side):
++        try:
++            directory = Path(tempfile.gettempdir()) / 'la77-rpz-tare'
++            directory.mkdir(parents=True, exist_ok=True)
++            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', dir=directory,
++                                             prefix=f'motion_{side}_', suffix='.csv', delete=False) as out:
++                writer = csv.writer(out)
++                writer.writerow(('stamp_ns', 'fx_n', 'fy_n', 'fz_n', 'mx_nm', 'my_nm', 'mz_nm',
++                                 'x_m', 'y_m', 'z_m', 'qx', 'qy', 'qz', 'qw'))
++                began = self.tares[side].started
++                for stamp, sample in self.trace_samples[side]:
++                    if began is None or stamp >= round((began - 2.) * NS):
++                        writer.writerow((stamp, *sample))
++                return Path(out.name).name
++        except OSError:
++            return 'WRITE_FAILED'
++
+     def tare(self):
+         with self.lock:
+             for side in self.sides:
+@@ -358,23 +391,30 @@ class AdmittanceSession:
+         while True:
+             self.host.check()
+             with self.lock:
+-                errors = {s: t.error for s, t in self.tares.items() if t.error}
+-                if errors:
+-                    side, error = next(iter(errors.items()))
+-                    raise RuntimeError(f'ADMITTANCE_{error}:{side}')
++                now = time.monotonic()
++                deadline = now - began >= self.config['tare']['max_wait_s']
++                for side, tare in self.tares.items():
++                    sample = self.last_sample.get(side)
++                    if sample is None or now - sample[2] > self.config['input_timeout_s']:
++                        tare.samples.clear()
++                    if not tare.ready:
++                        tare.wait_s = now - began
++                    tare.assess(deadline)
++                    if tare.error:
++                        tare.quality = 'failed'
++                    if self.outcome[side]['state'] == 'TARING' and (tare.ready or tare.error):
++                        self.outcome[side].update(state='READY' if tare.ready else 'TARE_FAILED',
++                                                  tare_mean=tare.mean.tolist(), **tare.diagnostics())
++                        if tare.error or tare.quality == 'degraded':
++                            self.outcome[side]['tare_trace_file'] = self.save_tare_trace(side)
++                        self.host.event(dict(self.outcome[side], type='admittance_tare', side=side,
++                                             reason=tare.error))
++                for side, tare in self.tares.items():
++                    if tare.error:
++                        raise RuntimeError(f'ADMITTANCE_{tare.error}:{side}')
+                 if all(t.ready for t in self.tares.values()):
+-                    for side in self.sides:
+-                        tare = self.tares[side]
+-                        self.outcome[side].update(state='READY', tare_mean=tare.mean.tolist(), tare_std=tare.std.tolist(),
+-                                                  tare_wait_s=tare.wait_s)
+-                        self.host.event(dict(type='admittance_tare', side=side, wait_s=tare.wait_s, windows=tare.windows,
+-                                             std=tare.std.tolist()))
+                     return
+-            # 滑动去皮在 max_wait_s 内自行判失败；这里只兜底力数据完全没来的情况
+-            if time.monotonic() - began > self.config['tare']['max_wait_s'] + 1.:
+-                missing = [s for s in self.sides if s not in self.last_sample]
+-                raise RuntimeError('ADMITTANCE_FORCE_INPUT_MISSING:' + ','.join(missing) if missing else 'ADMITTANCE_TARE_TIMEOUT')
+-            time.sleep(.01)
++            time.sleep(self.config['update_period_s'])
+ 
+     def make_follower(self, hold, base_row, velocity_limits, acceleration_limits):
+         paths = {s: SidePath(self.line['per_side'][s]['distances'] - self.line['per_side'][s]['distances'][0],
+@@ -401,9 +441,8 @@ class AdmittanceSession:
+             for side in self.sides:
+                 tare = self.tares[side]
+                 record = dict(self.outcome[side])
+-                record.update(tare_ready=tare.ready, tare_error=tare.error, tare_wait_s=tare.wait_s,
+-                              tare_mean=tare.mean.tolist() if tare.count else None,
+-                              tare_std=tare.std.tolist() if tare.count else None,
++                record.update(tare_ready=tare.ready, tare_error=tare.error, **tare.diagnostics(),
++                              tare_mean=tare.mean.tolist() if tare.count or tare.windows else None,
+                               stroke_m=float(self.line['per_side'][side]['distances'][-1] - self.line['per_side'][side]['distances'][0]))
+                 sides[side] = record
+             return json.dumps(dict(active=active and self.follower is not None, fault=self.fault, sides=sides,
+diff --git a/deployment/executor_process.py b/deployment/executor_process.py
+index 25f1b9f..eb5ab49 100644
+--- a/deployment/executor_process.py
++++ b/deployment/executor_process.py
+@@ -14,6 +14,7 @@ Motion 断开时取消在途作业（停止发包，RT 按超时本地停车）
+ 运行：python -m deployment.executor_process（run_motion.sh 随 Motion 启动）。
+ """
+ import json
++from collections import deque
+ import os
+ import threading
+ import time
+@@ -23,7 +24,7 @@ from pathlib import Path
+ 
+ import numpy as np
+ import rclpy
+-from geometry_msgs.msg import WrenchStamped
++from geometry_msgs.msg import PoseStamped, WrenchStamped
+ from rclpy.callback_groups import ReentrantCallbackGroup
+ from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+ from rclpy.node import Node
+@@ -108,11 +109,16 @@ class MotionExecutor(Node):
+         self.session = None
+         self.summary = ''
+         self.bias = {}
++        self.cup_poses = {side: deque(maxlen=32) for side in SIDES}
++        self.precontact_history = {side: deque(maxlen=4096) for side in SIDES}
+         self.pressure = {}
+         self.sender = RollingSender(self, self.group, self.policy, lambda: self.check(self.job))
+         self.valves = {side: self.create_client(SetEnabled, f'/rt/vacuum/{side}_valve/set_enabled', callback_group=self.group)
+                        for side in SIDES}
+         for side in SIDES:
++            self.create_subscription(PoseStamped, f'/motion/force/{side}/cup_pose',
++                                     lambda message, side=side: self.on_cup_pose(side, message), qos_profile_sensor_data,
++                                     callback_group=self.group)
+             self.create_subscription(WrenchStamped, f'/motion/force/{side}/wrench',
+                                      lambda message, side=side: self.on_force(side, message), qos_profile_sensor_data,
+                                      callback_group=self.group)
+@@ -133,13 +139,28 @@ class MotionExecutor(Node):
+         self.get_logger().info(f'MOTION_EXECUTOR_READY socket={self.path}')
+ 
+     # ---------------------------------------------------------------- ROS 输入
+-    def on_force(self, side, message):
+-        session = self.session
+-        if session is None:
++    def on_cup_pose(self, side, message):
++        if message.header.frame_id != 'base_link':
+             return
++        stamp = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
++        p, q = message.pose.position, message.pose.orientation
++        with self.lock:
++            self.cup_poses[side].append((stamp, (p.x, p.y, p.z, q.x, q.y, q.z, q.w)))
++
++    def on_force(self, side, message):
+         w = message.wrench
+-        session.on_wrench(side, message.header.stamp.sec * 10 ** 9 + message.header.stamp.nanosec,
+-                          (w.force.x, w.force.y, w.force.z, w.torque.x, w.torque.y, w.torque.z), self.bias.get(side, False))
++        stamp = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
++        values = (w.force.x, w.force.y, w.force.z, w.torque.x, w.torque.y, w.torque.z)
++        with self.lock:
++            pose = min(self.cup_poses[side], key=lambda point: abs(stamp - point[0]), default=None)
++            matched = pose[1] if pose and abs(stamp - pose[0]) <= 20_000_000 else None
++            history = self.precontact_history[side]
++            history.append((stamp, values, matched))
++            while history and history[0][0] < stamp - 2_000_000_000:
++                history.popleft()
++            session = self.session
++        if session is not None:
++            session.on_wrench(side, stamp, values, self.bias.get(side, False), matched)
+ 
+     def on_force_status(self, message):
+         try:
+@@ -262,7 +283,18 @@ class MotionExecutor(Node):
+         from deployment.admittance_exec import AdmittanceSession
+         line, base = message['line'], np.asarray(message['base'], dtype=float)
+         velocity, acceleration = np.asarray(message['velocity'], dtype=float), np.asarray(message['acceleration'], dtype=float)
+-        session = AdmittanceSession(ValveHost(self, job, message), line, tuple(message['sides']))
++        from deployment.force_contact import cup_wrench, load_config
++        config = load_config()
++        with self.lock:
++            raw = {s: tuple(self.precontact_history[s]) for s in message['sides']}
++        history = {}
++        for side, samples in raw.items():
++            geometry = config['sides'][side]
++            history[side] = [(stamp, np.r_[cup_wrench(w, geometry['r_sc_m'], geometry['q_c_s_xyzw']),
++                                          pose if pose is not None else [None]*7])
++                             for stamp, w, pose in samples]
++        session = AdmittanceSession(ValveHost(self, job, message), line, tuple(message['sides']),
++                                    config=config, grasp_modes=message.get('grasp_modes'), history=history)
+         self.session = session
+         error = ''
+         try:
+diff --git a/deployment/force_contact.py b/deployment/force_contact.py
+index 3b66cef..37a33c3 100644
+--- a/deployment/force_contact.py
++++ b/deployment/force_contact.py
+@@ -1,18 +1,8 @@
+-"""导纳模式的接触判断：力控同事 RPZ r2（SevenovaHangzhou/RPZ- 595f82f，
+-runtime/la77-rpz-direct.GPHEwAB5/alignment-src/integ_surface_alignment/src/core.cpp 与 node.cpp）的
+-沿贴近方向部分，逐条移植为纯 Python，不依赖 ROS。
+-
+-只保留前探（forward）：Roll/Pitch 姿态修正不移植，贴近轨迹是规划好的直线，力只决定沿线速度和何时停。
+-判据与参数原样沿用（deployment/force_control.json，取自 RPZ 的 <side>-r2-20.yaml）：
+-- 去皮：预接触位滑动 0.2 s 窗口，第一个力/力矩标准差 ≤ 门槛（力控原值 0.5 N / 0.05 N·m，12-10 临时放宽为 2 N / 0.2 N·m）的窗口取均值（最长等 2 s）；
+-  有启动零偏时另要求合力均值 ≤ 5 N（TARE_CONTACT）。
+-- 首触（开阀依据）：去皮后轴向压紧力连续两个更新周期 ≥ 10 N → CONTACT。
+-- 贴合完成（停车依据）：200 ms 轴向力时间加权均值进入 13–17 N → SEATED。
+-- 速度：v = 0.002 m/(N·s) ×（15.3 N − 压紧力，死区 0.2 N），限 ±20 mm/s、0.1 m/s²、每周期 0.4 mm。
+-- 保护：轴向压/拉 > 35 N（开阀后受拉按 tension_limit_n）、横向 > 35 N、力矩模 > 12 N·m → 故障。
+-- 行程：首触前搜索 60 mm 未见 10 N → BOX_NOT_FOUND；首触后偏移/累计 30 mm；开阀后再前进 10 mm 即保持。
+-- 开阀后压紧力 < 2 N 进入阀保持（速度 0），3 s 未吸住 → VALVE_HOLD_TIMEOUT。
+-- 吸附确认（真空达标）→ 本侧结束（ENDED_BY_SUCTION）。
++"""Motion RPZ candidate for axial force and contact stability.
++
++The C++ standalone node is the reference for the stability policy. Motion
++keeps its planned approach line and uses measured cup pose for tare checks
++and top-suction stiffness estimation. Rolling remains owned by Motion.
+ """
+ import json
+ import math
+@@ -22,13 +12,15 @@ from pathlib import Path
+ 
+ import numpy as np
+ 
++from deployment.rpz_stability import position_stats, window
++
+ CONFIG_PATH = Path(__file__).with_name('force_control.json')
+ 
+ IDLE, WAIT_CONTACT, ALIGNING, ALIGNED_CANDIDATE, FAULT = 'IDLE', 'WAIT_CONTACT', 'ALIGNING', 'ALIGNED_CANDIDATE', 'FAULT'
+ 
+ 
+ def load_config(path=CONFIG_PATH):
+-    return json.loads(Path(path).read_text())
++    return json.loads(Path(path).read_text(encoding='utf-8'))
+ 
+ 
+ def deadzone(value, width):
+@@ -65,11 +57,7 @@ def validate_wrench(policy, w, tension_limit_n=0.):
+ 
+ 
+ class Tare:
+-    """会话去皮（滑动窗口）：到预接触位后持续看最近 duration_s 的吸盘系六维力，
+-    第一个满足力/力矩标准差门槛的窗口即取其均值作为本轮零点；到 max_wait_s 仍无合格窗口才判 TARE_UNSTABLE。
+-
+-    力控 RPZ（node.cpp collect_tare）只取开始后的第一个 0.2 s 窗口，不合格立即失败；12-10 现场 3cc479b1
+-    刚到预接触位时余振使右臂 Fy 标准差 0.64 N（门槛 0.5 N，静止时约 0.1 N），故改为滑动等待。门槛不变。"""
++    """Select a recent quiet mean while retaining explicit motion and load gates."""
+ 
+     def __init__(self, config, bias_applied):
+         self.config = config
+@@ -80,39 +68,99 @@ class Tare:
+         self.samples = deque()
+         self.started = None
+         self.ready, self.error = False, ''
+-        self.mean, self.std = np.zeros(6), np.zeros(6)
+-        self.wait_s = None
+-        self.windows = 0
++        self.mean, self.std, self.delta = np.zeros(6), np.zeros(6), np.zeros(6)
++        self.wait_s, self.windows = None, 0
++        self.quality, self.failed_checks = 'none', []
++        self.pose_delta_m, self.pose_delta_rad, self.pose_range_m = None, None, None
+ 
+     @property
+     def count(self):
+         return len(self.samples)
+ 
+-    def add(self, stamp_s, sample, timeout_s):
++    def add(self, stamp_s, wrench, timeout_s, pose=None):
+         if self.ready or self.error:
+             return
+         if self.started is None:
+             self.started = stamp_s
++        self.wait_s = stamp_s - self.started
++        if pose is None or not self.bias_applied:
++            self.failed_checks = ['POSE_UNSYNCHRONIZED' if pose is None else 'BIAS_NOT_READY']
++            self.samples.clear()
++            return
++        if self.samples and stamp_s <= self.samples[-1][0]:
++            return
+         if self.samples and stamp_s - self.samples[-1][0] > timeout_s:
+-            self.samples.clear()                  # 输入中断：重新攒窗口
+-        self.samples.append((stamp_s, np.asarray(sample, dtype=float)))
+-        while len(self.samples) > 1 and stamp_s - self.samples[1][0] >= self.config['duration_s']:
++            self.samples.clear()
++        sample = np.r_[wrench, pose]
++        if not np.isfinite(sample).all() or np.linalg.norm(sample[9:13]) < 0.99:
++            self.samples.clear()
++            self.failed_checks = ['INVALID_INPUT']
++            return
++        if self.samples and sample[9:13] @ self.samples[-1][1][9:13] < 0:
++            sample[9:13] *= -1
++        self.samples.append((stamp_s, sample))
++        cut = stamp_s - self.config['duration_s']
++        while len(self.samples) > 2 and self.samples[1][0] <= cut:
+             self.samples.popleft()
+-        if stamp_s - self.samples[0][0] < self.config['duration_s']:
++
++    def assess(self, deadline=False):
++        if self.ready or self.error:
+             return
+-        values = np.array([value for _, value in self.samples])
+-        self.mean, self.std = values.mean(0), values.std(0)
+-        self.windows += 1
+-        if (self.std[:3] > self.config['force_std_n']).any() or (self.std[3:] > self.config['moment_std_nm']).any():
+-            if stamp_s - self.started >= self.config.get('max_wait_s', 0.):
+-                self.error = 'TARE_UNSTABLE'
++        if len(self.samples) < 2:
++            if deadline:
++                self.quality, self.error = 'failed', 'TARE_TIMEOUT'
++                self.failed_checks = self.failed_checks or ['WINDOW_INCOMPLETE']
+             return
+-        # 力控同事的合力上限针对已去启动零偏的净力；没有零偏记录时传感器自身零点会使均值偏离，不能套用
+-        if self.bias_applied and np.linalg.norm(self.mean[:3]) > self.config['force_limit_n']:
+-            self.error = 'TARE_CONTACT'
++        end = self.samples[-1][0]
++        start = end - self.config['duration_s']
++        middle = (start + end) / 2
++        whole = window(self.samples, start, end)
++        first = window(self.samples, start, middle)
++        last = window(self.samples, middle, end)
++        if whole is None or first is None or last is None:
++            if deadline:
++                self.quality, self.error = 'failed', 'TARE_TIMEOUT'
++                self.failed_checks = ['WINDOW_INCOMPLETE']
+             return
+-        self.ready = True
+-        self.wait_s = stamp_s - self.started
++        self.windows += 1
++        field_mode = self.config.get('stddev_sliding', False)
++        if field_mode:
++            values = np.stack([sample[:6] for _, sample in self.samples])
++            self.mean, self.std = values.mean(axis=0), values.std(axis=0)
++        else:
++            self.mean, self.std = whole[0][:6], whole[1][:6]
++        self.delta = last[0][:6] - first[0][:6]
++        self.pose_delta_m, self.pose_delta_rad, self.pose_range_m = position_stats(first[0], last[0], whole[2])
++        self.failed_checks = []
++        if (self.pose_delta_m > .0005 or self.pose_delta_rad > math.radians(.2) or self.pose_range_m > .002):
++            self.failed_checks.append('POSE_MOTION')
++        if (np.max(self.std[:3]) > self.config.get('force_std_n', 2.)
++                or np.max(self.std[3:]) > self.config.get('moment_std_nm', .2)):
++            self.failed_checks.append('STD_LIMIT')
++        delta_force, delta_moment = np.max(abs(self.delta[:3])), np.max(abs(self.delta[3:]))
++        if not field_mode and delta_force > .3:
++            self.failed_checks.append('FORCE_MEAN_DELTA')
++        if not field_mode and delta_moment > .03:
++            self.failed_checks.append('MOMENT_MEAN_DELTA')
++        if np.linalg.norm(self.mean[:3]) > self.config['force_limit_n']:
++            self.failed_checks.append('EMPTY_LOAD_LIMIT')
++            self.quality, self.error = 'failed', 'TARE_CONTACT'
++            return
++        if not self.failed_checks:
++            self.ready, self.quality = True, 'normal'
++        elif deadline:
++            if (not field_mode and self.config.get('allow_degraded', True) and delta_force <= 1. and delta_moment <= .1
++                    and not set(self.failed_checks) & {'POSE_MOTION', 'STD_LIMIT'}):
++                self.ready, self.quality = True, 'degraded'
++            else:
++                self.quality, self.error = 'failed', 'TARE_UNSTABLE'
++
++    def diagnostics(self):
++        return dict(tare_quality=self.quality, tare_failed_checks=self.failed_checks.copy(),
++                    tare_source='stddev_sliding' if self.config.get('stddev_sliding') else 'mean_stability',
++                    tare_std=self.std.tolist(), tare_half_delta=self.delta.tolist(),
++                    tare_wait_s=self.wait_s, tare_pose_delta_m=self.pose_delta_m,
++                    tare_pose_delta_rad=self.pose_delta_rad, tare_pose_range_m=self.pose_range_m)
+ 
+ 
+ @dataclass
+@@ -124,6 +172,10 @@ class StepResult:
+     seat_mean_force_n: float | None = None
+     valve_hold: bool = False
+     events: list = field(default_factory=list)
++    seat_peak_to_peak_n: float | None = None
++    seat_valid_windows: int = 0
++    contact_stiffness_n_per_m: float | None = None
++    forward_gain_m_per_n_s: float = 0.
+ 
+ 
+ class ContactCore:
+@@ -160,8 +212,12 @@ class ContactCore:
+         self.contact_loss_pending = False
+         self.contact_lost_at = 0.
+         self.seat_samples = deque()
+-        self.seat_mean = None
++        self.seat_mean = self.seat_range = None
++        self.seat_valid_windows = 0
+         self.axial = 0.
++        self.top = bool(self.f.get('estimate_top_stiffness', False))
++        self.gain = min(self.f['gain_m_per_n_s'], .001) if self.top else self.f['gain_m_per_n_s']
++        self.stiffness, self.at_four, self.previous_sample = None, None, None
+ 
+     def fail(self, reason):
+         if self.phase != FAULT:
+@@ -194,7 +250,7 @@ class ContactCore:
+         self.forward_velocity = 0.
+         return True
+ 
+-    def step(self, now, dt, w, offset):
++    def step(self, now, dt, w, offset, measured_offset=None):
+         """w：已去皮的吸盘系六维力；offset：沿贴近方向的实际位移。返回 StepResult。"""
+         p, f = self.p, self.f
+         result = StepResult(self.phase, self.reason)
+@@ -237,6 +293,24 @@ class ContactCore:
+         elif axial <= p['contact_force_off']:
+             self.contact = False
+         events = []
++        if searching and self.top:
++            if measured_offset is None or not math.isfinite(measured_offset):
++                self.previous_sample = self.at_four = None
++            else:
++                if compression < 4.:
++                    self.at_four = None
++                if self.previous_sample is not None:
++                    force0, offset0 = self.previous_sample
++                    if force0 < 4. <= compression:
++                        fraction = (4. - force0) / (compression - force0)
++                        self.at_four = offset0 + fraction * (measured_offset - offset0)
++                    if self.at_four is not None and force0 < 10. <= compression:
++                        fraction = (10. - force0) / (compression - force0)
++                        displacement = offset0 + fraction * (measured_offset - offset0) - self.at_four
++                        cap = self.f.get('top_stiffness_cap_n_per_m', 20000.)
++                        self.stiffness = min(cap, 6. / displacement) if displacement >= .0003 else cap
++                        self.gain = min(self.gain, .3 / (self.stiffness * .25))
++                self.previous_sample = compression, measured_offset
+         if searching:
+             self.contact_cycles = self.contact_cycles + 1 if axial >= p['contact_force_on'] else 0
+             self.contact = self.contact_cycles >= 2
+@@ -269,23 +343,28 @@ class ContactCore:
+                 if self.phase != ALIGNED_CANDIDATE:
+                     self.reason = 'VALVE_HOLD'
+                     return self._result(events)
+-        seat_mean = None
+         seated = False
++        self.seat_mean = self.seat_range = None
++        self.seat_valid_windows = 0
+         if self.phase in (ALIGNING, ALIGNED_CANDIDATE):
+-            self.seat_samples.append((now, compression))
+-            cutoff = now - p['seat_average_window_s']
+-            while len(self.seat_samples) > 1 and self.seat_samples[1][0] <= cutoff:
++            self.seat_samples.append((now, np.array([compression])))
++            width = p['seat_average_window_s']
++            required = p.get('seat_required_windows', 1)
++            while len(self.seat_samples) > 1 and self.seat_samples[1][0] <= now - required * width:
+                 self.seat_samples.popleft()
+-            if len(self.seat_samples) > 1 and self.seat_samples[0][0] <= cutoff:
+-                area = 0.
+-                samples = list(self.seat_samples)
+-                for (t0, f0), (t1, f1) in zip(samples, samples[1:]):
+-                    start = max(t0, cutoff)
+-                    at_start = f0 + (f1 - f0) * (start - t0) / (t1 - t0)
+-                    area += (at_start + f1) * .5 * (t1 - start)
+-                seat_mean = area / p['seat_average_window_s']
+-                seated = p['axial_force_min'] <= seat_mean <= p['axial_force_max']
+-        self.seat_mean = seat_mean
++            for i in range(required):
++                end = now - i * width
++                stats = window(self.seat_samples, end - width, end)
++                if stats is None:
++                    break
++                mean, extent = float(stats[0][0]), float(stats[2][0])
++                if i == 0:
++                    self.seat_mean, self.seat_range = mean, extent
++                if not (p['axial_force_min'] <= mean <= p['axial_force_max']
++                        and extent <= p.get('seat_peak_to_peak_n', math.inf)):
++                    break
++                self.seat_valid_windows += 1
++            seated = self.seat_valid_windows == required
+         if self.phase == ALIGNED_CANDIDATE:
+             return self._result(events)
+         if self.phase == ALIGNING and seated:
+@@ -307,8 +386,11 @@ class ContactCore:
+                 self.fail('CONTACT_LOST')
+             return self._result(events)
+         self.contact_loss_pending = False
+-        desired = f['gain_m_per_n_s'] * deadzone(f['target_force_n'] - compression, f['force_deadband_n'])
++        gain = f['gain_m_per_n_s'] if searching else self.gain
++        desired = gain * deadzone(f['target_force_n'] - compression, f['force_deadband_n'])
+         speed_limit = min(f['max_speed_mps'], f['max_step_m'] / dt)
++        if self.top and searching:
++            speed_limit = min(speed_limit, .01)
+         max_change = f['max_acceleration_mps2'] * dt
+         bounded = min(max(desired, -speed_limit), speed_limit)
+         velocity = self.forward_velocity + min(max(bounded - self.forward_velocity, -max_change), max_change)
+@@ -343,7 +425,8 @@ class ContactCore:
+ 
+     def _result(self, events=()):
+         return StepResult(self.phase, self.reason, self.forward_velocity, self.axial, self.seat_mean,
+-                          self.valve_hold, list(events))
++                          self.valve_hold, list(events), self.seat_range, self.seat_valid_windows,
++                          self.stiffness, self.gain)
+ 
+ 
+ # RPZ 视为“故障”的原因里，哪些是安全保护（两臂立即停、任务失败），其余按“停车后看真空”处理（用户 12-10 决定：4b）
+diff --git a/deployment/force_control.json b/deployment/force_control.json
+index 5e27622..c4f1d55 100644
+--- a/deployment/force_control.json
++++ b/deployment/force_control.json
+@@ -2,37 +2,103 @@
+   "source": "SevenovaHangzhou/RPZ- 595f82f runtime/la77-rpz-direct.GPHEwAB5/{left,right}-r2-20.yaml（RPZ 2.0 r2.3 标准 20 mm/s 档）；valve.tension_limit_n 取同目录 *-r2-20-side-suction-initial.yaml 的侧吸候选值 120 N（力控文档：须现场受拉实测确认）",
+   "update_period_s": 0.02,
+   "input_timeout_s": 0.1,
+-  "tare": {"duration_s": 0.2, "max_wait_s": 2.0, "force_std_n": 2.0, "moment_std_nm": 0.2, "force_limit_n": 5.0, "note": "12-10 临时放宽（力控原值 0.5 N / 0.05 N·m）：到预接触位后横向摆动 > 2 s 不衰减"},
+-  "valve": {"max_forward_m": 0.01, "tension_limit_n": 120.0},
++  "tare": {
++    "duration_s": 0.2,
++    "max_wait_s": 2.0,
++    "force_limit_n": 5.0,
++    "force_std_n": 2.0,
++    "moment_std_nm": 0.2,
++    "stddev_sliding": true,
++    "allow_degraded": false
++  },
++  "valve": {
++    "max_forward_m": 0.01,
++    "tension_limit_n": 120.0
++  },
+   "stop_deceleration_mps2": 0.1,
+   "fault_deceleration_mps2": 0.3,
+   "sides": {
+-    "left": {"sensor_frame": "left_ft_sensor_link", "cup": "rpz_left_a10_cup",
+-             "r_sc_m": [0.0, 0.0, 0.1427000000000231], "q_c_s_xyzw": [0.0, 0.0, 0.7071067811865475, 0.7071067811865476],
+-             "aligned_force_error_n": 0.6},
+-    "right": {"sensor_frame": "right_ft_sensor_link", "cup": "rpz_right_b8_cup",
+-              "r_sc_m": [0.0, 0.0, 0.1427000000000231], "q_c_s_xyzw": [0.0, 0.0, 0.7071067811865475, 0.7071067811865476],
+-              "aligned_force_error_n": 0.9}
++    "left": {
++      "sensor_frame": "left_ft_sensor_link",
++      "cup": "rpz_left_a10_cup",
++      "r_sc_m": [
++        0.0,
++        0.0,
++        0.1427000000000231
++      ],
++      "q_c_s_xyzw": [
++        0.0,
++        0.0,
++        0.7071067811865475,
++        0.7071067811865476
++      ],
++      "aligned_force_error_n": 0.6
++    },
++    "right": {
++      "sensor_frame": "right_ft_sensor_link",
++      "cup": "rpz_right_b8_cup",
++      "r_sc_m": [
++        0.0,
++        0.0,
++        0.1427000000000231
++      ],
++      "q_c_s_xyzw": [
++        0.0,
++        0.0,
++        0.7071067811865475,
++        0.7071067811865476
++      ],
++      "aligned_force_error_n": 0.9
++    }
+   },
+   "forward": {
+-    "enabled": true, "force_sign": -1.0, "target_force_n": 15.3, "force_deadband_n": 0.2, "force_limit_n": 35.0,
+-    "gain_m_per_n_s": 0.002, "max_speed_mps": 0.02, "max_acceleration_mps2": 0.1, "max_step_m": 0.0004,
+-    "max_cumulative_m": 0.03, "cumulative_from_feedback": true, "max_offset_m": 0.03, "aligned_speed_mps": 0.001,
+-    "stop_on_stable_force": true, "approach_offset_limit_m": 0.06, "continuous_search": true
++    "enabled": true,
++    "force_sign": -1.0,
++    "target_force_n": 15.3,
++    "force_deadband_n": 0.2,
++    "force_limit_n": 35.0,
++    "gain_m_per_n_s": 0.002,
++    "max_speed_mps": 0.02,
++    "max_acceleration_mps2": 0.1,
++    "max_step_m": 0.0004,
++    "max_cumulative_m": 0.03,
++    "cumulative_from_feedback": true,
++    "max_offset_m": 0.03,
++    "aligned_speed_mps": 0.001,
++    "stop_on_stable_force": true,
++    "approach_offset_limit_m": 0.06,
++    "continuous_search": true,
++    "top_stiffness_cap_n_per_m": 20000.0
+   },
+   "policy": {
+-    "axial_force_sign": -1.0, "contact_force_on": 10.0, "contact_force_off": 2.0,
+-    "axial_force_min": 13.0, "axial_force_max": 17.0, "seat_hold_min_n": 11.0, "seat_hold_max_n": 19.0,
+-    "axial_force_limit": 35.0, "lateral_force_max": 35.0, "moment_norm_max": 12.0,
+-    "stable_duration_s": 0.3, "contact_loss_timeout_s": 0.2, "operation_timeout_s": 120.0, "max_dt_s": 0.15,
+-    "wrench_lowpass_hz": 0.0, "seat_average_window_s": 0.2
++    "axial_force_sign": -1.0,
++    "contact_force_on": 10.0,
++    "contact_force_off": 2.0,
++    "axial_force_min": 13.0,
++    "axial_force_max": 17.0,
++    "seat_hold_min_n": 11.0,
++    "seat_hold_max_n": 19.0,
++    "axial_force_limit": 35.0,
++    "lateral_force_max": 35.0,
++    "moment_norm_max": 12.0,
++    "stable_duration_s": 0.3,
++    "contact_loss_timeout_s": 0.2,
++    "operation_timeout_s": 120.0,
++    "max_dt_s": 0.15,
++    "wrench_lowpass_hz": 0.0,
++    "seat_average_window_s": 0.2,
++    "seat_peak_to_peak_n": 5.0,
++    "seat_required_windows": 2
+   },
+   "sensor": {
+     "raw_scale": 0.0001,
+     "runtime_log": "~/Runtime-LOG",
+     "calibration": "~/Robot_sev/runtime/la77-rpz-v2-test/active-model/profiles/{side}/calibration.json",
+     "bias_record": "",
+-    "rings": {"left": 18, "right": 26},
++    "rings": {
++      "left": 18,
++      "right": 26
++    },
+     "max_sample_age_s": 0.006,
+     "publish_period_s": 0.02
+   }
+diff --git a/deployment/node.py b/deployment/node.py
+index ccbc76c..3209f8f 100644
+--- a/deployment/node.py
++++ b/deployment/node.py
+@@ -1567,6 +1567,7 @@ class Motion(Node):
+         self.ensure_running(handle)
+         result = self.rolling_arm.admittance(dict(
+             line=line, sides=tuple(sorted(targets)), base=base, velocity=velocity, acceleration=acceleration,
++            grasp_modes={side: target['grasp_mode'] for side, target in targets.items()},
+             suction_threshold_pa=self.policy['suction_threshold_pa'], vacuum_policy=self.vacuum_policy,
+             valve_reason='motion:' + str(self.operation_context.attempt_id.uuid)), handle)
+         outcome = result['outcome']
+@@ -1603,7 +1604,8 @@ class Motion(Node):
+             def event(host, value):
+                 node.debug.event(value)
+ 
+-        session = AdmittanceSession(Host(), line, tuple(targets))
++        session = AdmittanceSession(Host(), line, tuple(targets),
++                                   grasp_modes={side: target['grasp_mode'] for side, target in targets.items()})
+         self.admittance = session
+         mock_stop = threading.Event()
+         try:
+@@ -1622,7 +1624,8 @@ class Motion(Node):
+                         rotation = quaternion_matrix(session_config['sides'][side]['q_c_s_xyzw'])
+                         r = np.asarray(session_config['sides'][side]['r_sc_m'])
+                         f = rotation.T @ cup[:3]
+-                        session.on_wrench(side, now, np.r_[f, rotation.T @ cup[3:] + np.cross(r, f)], False)
++                        pose = (0., 0., -progress[side][0], 0., 0., 0., 1.)
++                        session.on_wrench(side, now, np.r_[f, rotation.T @ cup[3:] + np.cross(r, f)], True, pose)
+             threading.Thread(target=feed, daemon=True).start()
+             session.tare()
+ 
+diff --git a/deployment/rpz_stability.py b/deployment/rpz_stability.py
+new file mode 100644
+index 0000000..aa7cdee
+--- /dev/null
++++ b/deployment/rpz_stability.py
+@@ -0,0 +1,29 @@
++"""Time-weighted RPZ stability checks, matching the ROS 2 core."""
++import math
++
++import numpy as np
++
++
++def window(samples, start, end):
++    """Return piecewise-linear mean, standard deviation and peak-to-peak range."""
++    if len(samples) < 2 or samples[0][0] > start + 3e-7 or samples[-1][0] < end - 3e-7:
++        return None
++    times = np.array([t for t, _ in samples])
++    values = np.stack([value for _, value in samples])
++    knots = np.r_[start, times[(times > start) & (times < end)], end]
++    values = np.array([np.interp(knots, times, axis) for axis in values.T]).T
++    dt = np.diff(knots)[:, None]
++    a, b = values[:-1] - values[0], values[1:] - values[0]
++    mean = ((a + b) * dt).sum(0) / (2 * (end - start))
++    square = ((a*a + a*b + b*b) * dt).sum(0) / (3 * (end - start))
++    return mean + values[0], np.sqrt(np.maximum(0., square - mean * mean)), np.ptp(values, axis=0)
++
++
++def position_stats(first, last, ranges):
++    """Conservative translation envelope and angle between half-window mean poses."""
++    delta = last[6:9] - first[6:9]
++    q0, q1 = first[9:13].copy(), last[9:13].copy()
++    q0 /= np.linalg.norm(q0)
++    q1 /= np.linalg.norm(q1)
++    angle = 2 * math.acos(np.clip(abs(q0 @ q1), 0., 1.))
++    return float(np.linalg.norm(delta)), angle, float(np.linalg.norm(ranges[6:9]))

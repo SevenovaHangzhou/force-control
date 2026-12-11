@@ -9,6 +9,7 @@
 #include <string>
 
 #include "integ_surface_alignment/forward.hpp"
+#include "integ_surface_alignment/stability.hpp"
 
 namespace integ_surface_alignment
 {
@@ -37,6 +38,8 @@ struct Params
   double aligned_angular_speed{0.0};
   double stable_duration_s{0.0};
   double seat_average_window_s{0.0};
+  double seat_peak_to_peak_n{0.0};
+  unsigned int seat_required_windows{1};
   std::optional<double> seat_hold_min_n, seat_hold_max_n;
   double contact_loss_timeout_s{0.0};
   double operation_timeout_s{0.0};
@@ -84,7 +87,9 @@ struct Result
   double forward_force_pred_n{0.0};
   double cumulative_forward_m{0.0};  // Measured or suggested axial path length, as configured.
   double forward_force_n{0.0};  // Filtered compression along the configured robot heading.
-  std::optional<double> seat_mean_force_n;
+  std::optional<double> seat_mean_force_n, seat_peak_to_peak_n, contact_stiffness_n_per_m;
+  unsigned int seat_valid_windows{0};
+  double forward_gain_m_per_n_s{0.0};
   double forward_error_n{0.0};  // Target minus filtered compression.
 };
 
@@ -132,7 +137,9 @@ private:
   bool contact_{false};
   bool contact_loss_pending_{false};
   bool stable_pending_{false};
-  std::deque<std::pair<double, double>> seat_samples_;
+  Samples<1> seat_samples_;
+  std::optional<double> offset_at_4n_, previous_compression_, previous_search_offset_;
+  double effective_gain_{0.0};
   std::deque<std::pair<double, double>> pending_forward_;
 };
 

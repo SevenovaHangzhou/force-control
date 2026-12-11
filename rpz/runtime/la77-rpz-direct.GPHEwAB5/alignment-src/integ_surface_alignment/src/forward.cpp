@@ -70,7 +70,14 @@ std::string validate_forward_params(const ForwardParams & params)
   for (std::size_t i = 0; i < params.axis_reference.size(); ++i) {
     dot += (params.axis_reference[i] / axis_norm) * (params.up_reference[i] / up_norm);
   }
-  if (std::abs(dot) > unit_tolerance) {
+  if (params.estimate_top_stiffness) {
+    const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
+    if (dot > -std::cos(15.0 * std::acos(-1.0) / 180.0) ||
+        !positive(params.top_search_speed_mps) || !positive(params.top_candidate_gain_m_per_n_s) ||
+        !positive(params.top_stiffness_cap_n_per_m)) {
+      return "top suction needs a downward axis and positive candidate limits";
+    }
+  } else if (std::abs(dot) > unit_tolerance) {
     return "forward axis must be perpendicular to up in the reference frame";
   }
   if (params.force_sign != 1.0 && params.force_sign != -1.0) {

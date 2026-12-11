@@ -18,8 +18,10 @@
     - 0.7071067811865476
     tare:
       duration_s: 0.2
-      force_std_n: 0.5
-      moment_std_nm: 0.05
+      stddev_sliding: true
+      allow_degraded: false
+      force_std_n: 2.0
+      moment_std_nm: 0.2
       force_limit_n: 5.0
       sliding: true
     valve:
@@ -41,7 +43,7 @@
       force_sign: -1.0
       target_force_n: 15.3
       force_deadband_n: 0.2
-      aligned_force_error_n: 0.6
+      aligned_force_error_n: 0.9
       force_limit_n: 35.0
       gain_m_per_n_s: 0.002
       max_speed_mps: 0.03
@@ -82,4 +84,6 @@
       max_step_angle: 0.00034906585039886593
       max_cumulative_angle: 0.2617993877991494
       seat_average_window_s: 0.2
+      seat_peak_to_peak_n: 5.0
+      seat_required_windows: 2
     pose_publish_hz: 50.0

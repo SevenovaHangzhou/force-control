@@ -18,6 +18,8 @@ exec 8>right-rpz-test.lock
 flock -n 8
 config="$root/$side-r2-$speed$suffix.yaml"
 if [[ ${RPZ_SIDE_SUCTION_INITIAL:-0} == 1 ]]; then config="$root/$side-r2-$speed-side-suction-initial.yaml"; fi
+profile=$(basename -- "$config" .yaml)
+python3 "$root/check_rpz_arm_policy.py" "$root" "${profile#"$side-r2-"}"
 tag=""
 if [[ "$side" == left ]]; then tag="-left"; fi
 pipeline="$root/../../active-model/pipeline-r2$tag-$speed$suffix.json"

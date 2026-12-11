@@ -17,6 +17,10 @@ struct ForwardParams
   bool expect_no_box{false};
   bool pending_compensation{false};
   bool rotation_feedforward{false};
+  bool estimate_top_stiffness{false};
+  double top_search_speed_mps{0.01};
+  double top_candidate_gain_m_per_n_s{0.001};
+  double top_stiffness_cap_n_per_m{20000.0};
   double delay_estimate_s{0.25};
   double stiffness_n_per_m{600.0};
   double follow_ratio{0.75};
