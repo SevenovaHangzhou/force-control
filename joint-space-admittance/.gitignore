@@ -4,5 +4,7 @@ __pycache__/
 *.py[cod]
 testbench/sample_20261210.csv
 testbench/sample_20261211_la77.csv
-fusion-v0.3.1/candidate/fixtures/joint_torque_static_snapshot_20261126.json
+fusion/candidate/fixtures/joint_torque_static_snapshot_20261126.json
 s0-rt-review/step2_left_bias_patch/reference/left-a10-startup-bias.json
+s0-rt-review/evidence/isolated/synthetic_*
+s0-rt-review/evidence/isolated/analysis/*.png

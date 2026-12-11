@@ -1,1 +1,0 @@
-MuJoCo 4.0.0，seed 7，重力 9.80665。仅建左臂动力学和腕部工具，关节力矩由子体 site 的 torque 读数投影得到。M0 前三项静态姿态维持；第4项用理想连续正弦位置参考、对角 PD、动力学偏置前馈，刚软增益见 checks.json。Euler 0.1 ms 子步，1 kHz 力矩取样，20 帧均值配块末状态，50 Hz 观测，忽略最初 1 s。无接触，无障碍，无 Rolling、租约、驱动峰值限幅、转子折算惯量、真实噪声或独立 500 Hz 腕力时钟。伺服尚未经真机辨识或阶跃验证。未生成标定 parameters_hash。报告范围仅为通道与观察器台架。下一阶段未运行。复跑时设置 PYTHONPATH 为 candidate，然后运行 run_SIM.py。instant_SIM.py 仅用于单因素诊断。
