@@ -4,6 +4,8 @@
 
 本补丁在两侧启用 0.2 s 标准差滑窗，最长等待 2 s。逐轴阈值为 2.0 N 和 0.20 N·m，取首个合格窗口的均值。实机复测待完成。 [版本说明](../docs/versions/r2.4-field.md)
 
+每侧每次去皮的六轴统计写入 `~/.local/state/la77-rpz-tare/`，文件名随 `tare_stats_file` 返回。 [统计字段和结局](../docs/versions/r2.4.1-field.md)
+
 ## 输入与诊断
 
 | 输入 | 约定 |

@@ -1,5 +1,5 @@
 diff --git a/deployment/admittance_exec.py b/deployment/admittance_exec.py
-index 0e0da88..6d7a4db 100644
+index 0e0da88..792cdb7 100644
 --- a/deployment/admittance_exec.py
 +++ b/deployment/admittance_exec.py
 @@ -7,6 +7,10 @@
@@ -88,10 +88,43 @@ index 0e0da88..6d7a4db 100644
          for event in result.events:
              self._event(side, event, stamp_ns, offset, result)
          if result.phase == FAULT:
-@@ -349,6 +365,23 @@ class AdmittanceSession:
+@@ -349,6 +365,56 @@ class AdmittanceSession:
                      self._terminal(side, 'ENDED_BY_SUCTION')
  
      # —— 主流程 ——
++    def save_tare_stats(self, side, reason):
++        tare = self.tares[side]
++        try:
++            directory = Path(tare.config.get('trace_dir') or Path.home() / '.local/state/la77-rpz-tare')
++            directory.mkdir(parents=True, exist_ok=True)
++            with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', newline='', dir=directory,
++                                             prefix=f'motion_{side}_', suffix='_stats.csv', delete=False) as out:
++                writer = csv.writer(out)
++                writer.writerow(('side', 'started_s', 'window_end_s', 'window_s', 'wait_s', 'quality',
++                                 'reason', 'failed_checks', 'sample_count', 'axis', 'unit',
++                                 'mean', 'stddev', 'std_limit', 'std_over_limit', 'half_mean_delta'))
++                for i, axis in enumerate(('Fx', 'Fy', 'Fz', 'Mx', 'My', 'Mz')):
++                    limit = tare.config.get('force_std_n', 2.) if i < 3 else tare.config.get('moment_std_nm', .2)
++                    measured = (tare.mean[i], tare.std[i], limit, tare.std[i] > limit, tare.delta[i])
++                    if not tare.stats_count:
++                        measured = (None, None, limit, None, None)
++                    writer.writerow((side, tare.started, tare.stats_end, tare.config['duration_s'], tare.wait_s,
++                                     tare.quality, reason, ','.join(tare.failed_checks), tare.stats_count,
++                                     axis, 'N' if i < 3 else 'N*m', *measured))
++                return Path(out.name).name
++        except OSError as error:
++            self.host.event(dict(type='admittance_tare_log_error', side=side, reason=type(error).__name__))
++            return 'WRITE_FAILED'
++
++    def record_tare_result(self, side, reason):
++        tare = self.tares[side]
++        record = self.outcome[side]
++        if 'tare_stats_file' in record:
++            return
++        record.update(tare_mean=tare.mean.tolist() if tare.stats_count else None, **tare.diagnostics())
++        record['tare_stats_file'] = self.save_tare_stats(side, reason)
++        self.host.event(dict(record, type='admittance_tare', side=side, reason=reason))
++
 +    def save_tare_trace(self, side):
 +        try:
 +            directory = Path(tempfile.gettempdir()) / 'la77-rpz-tare'
@@ -112,7 +145,7 @@ index 0e0da88..6d7a4db 100644
      def tare(self):
          with self.lock:
              for side in self.sides:
-@@ -358,23 +391,30 @@ class AdmittanceSession:
+@@ -358,23 +424,29 @@ class AdmittanceSession:
          while True:
              self.host.check()
              with self.lock:
@@ -132,12 +165,11 @@ index 0e0da88..6d7a4db 100644
 +                    if tare.error:
 +                        tare.quality = 'failed'
 +                    if self.outcome[side]['state'] == 'TARING' and (tare.ready or tare.error):
-+                        self.outcome[side].update(state='READY' if tare.ready else 'TARE_FAILED',
-+                                                  tare_mean=tare.mean.tolist(), **tare.diagnostics())
++                        self.outcome[side]['state'] = 'READY' if tare.ready else 'TARE_FAILED'
 +                        if tare.error or tare.quality == 'degraded':
 +                            self.outcome[side]['tare_trace_file'] = self.save_tare_trace(side)
-+                        self.host.event(dict(self.outcome[side], type='admittance_tare', side=side,
-+                                             reason=tare.error))
++                        self.record_tare_result(side, tare.error or
++                                                ('TARE_DEGRADED' if tare.quality == 'degraded' else 'TARE_READY'))
 +                for side, tare in self.tares.items():
 +                    if tare.error:
 +                        raise RuntimeError(f'ADMITTANCE_{tare.error}:{side}')
@@ -158,7 +190,18 @@ index 0e0da88..6d7a4db 100644
  
      def make_follower(self, hold, base_row, velocity_limits, acceleration_limits):
          paths = {s: SidePath(self.line['per_side'][s]['distances'] - self.line['per_side'][s]['distances'][0],
-@@ -401,9 +441,8 @@ class AdmittanceSession:
+@@ -392,6 +464,10 @@ class AdmittanceSession:
+         with self.lock:
+             final = self.follower.final_state() if self.follower is not None else {}
+             for side in self.sides:
++                if self.outcome[side]['state'] == 'TARING':
++                    self.tares[side].quality = 'aborted'
++                    self.outcome[side]['state'] = 'TARE_ABORTED'
++                    self.record_tare_result(side, 'TARE_ABORTED')
+                 self.outcome[side]['stop_distance_m'] = float(final.get(side, (0., 0.))[0])
+             return {s: dict(r) for s, r in self.outcome.items()}
+ 
+@@ -401,9 +477,8 @@ class AdmittanceSession:
              for side in self.sides:
                  tare = self.tares[side]
                  record = dict(self.outcome[side])
@@ -263,7 +306,7 @@ index 25f1b9f..eb5ab49 100644
          error = ''
          try:
 diff --git a/deployment/force_contact.py b/deployment/force_contact.py
-index 3b66cef..37a33c3 100644
+index 3b66cef..b9bc434 100644
 --- a/deployment/force_contact.py
 +++ b/deployment/force_contact.py
 @@ -1,18 +1,8 @@
@@ -320,7 +363,7 @@ index 3b66cef..37a33c3 100644
  
      def __init__(self, config, bias_applied):
          self.config = config
-@@ -80,39 +68,99 @@ class Tare:
+@@ -80,39 +68,101 @@ class Tare:
          self.samples = deque()
          self.started = None
          self.ready, self.error = False, ''
@@ -329,6 +372,7 @@ index 3b66cef..37a33c3 100644
 -        self.windows = 0
 +        self.mean, self.std, self.delta = np.zeros(6), np.zeros(6), np.zeros(6)
 +        self.wait_s, self.windows = None, 0
++        self.stats_count, self.stats_end = 0, None
 +        self.quality, self.failed_checks = 'none', []
 +        self.pose_delta_m, self.pose_delta_rad, self.pose_range_m = None, None, None
  
@@ -398,6 +442,7 @@ index 3b66cef..37a33c3 100644
 -        self.ready = True
 -        self.wait_s = stamp_s - self.started
 +        self.windows += 1
++        self.stats_count, self.stats_end = len(self.samples), end
 +        field_mode = self.config.get('stddev_sliding', False)
 +        if field_mode:
 +            values = np.stack([sample[:6] for _, sample in self.samples])
@@ -439,7 +484,7 @@ index 3b66cef..37a33c3 100644
  
  
  @dataclass
-@@ -124,6 +172,10 @@ class StepResult:
+@@ -124,6 +174,10 @@ class StepResult:
      seat_mean_force_n: float | None = None
      valve_hold: bool = False
      events: list = field(default_factory=list)
@@ -450,7 +495,7 @@ index 3b66cef..37a33c3 100644
  
  
  class ContactCore:
-@@ -160,8 +212,12 @@ class ContactCore:
+@@ -160,8 +214,12 @@ class ContactCore:
          self.contact_loss_pending = False
          self.contact_lost_at = 0.
          self.seat_samples = deque()
@@ -464,7 +509,7 @@ index 3b66cef..37a33c3 100644
  
      def fail(self, reason):
          if self.phase != FAULT:
-@@ -194,7 +250,7 @@ class ContactCore:
+@@ -194,7 +252,7 @@ class ContactCore:
          self.forward_velocity = 0.
          return True
  
@@ -473,7 +518,7 @@ index 3b66cef..37a33c3 100644
          """w：已去皮的吸盘系六维力；offset：沿贴近方向的实际位移。返回 StepResult。"""
          p, f = self.p, self.f
          result = StepResult(self.phase, self.reason)
-@@ -237,6 +293,24 @@ class ContactCore:
+@@ -237,6 +295,24 @@ class ContactCore:
          elif axial <= p['contact_force_off']:
              self.contact = False
          events = []
@@ -498,7 +543,7 @@ index 3b66cef..37a33c3 100644
          if searching:
              self.contact_cycles = self.contact_cycles + 1 if axial >= p['contact_force_on'] else 0
              self.contact = self.contact_cycles >= 2
-@@ -269,23 +343,28 @@ class ContactCore:
+@@ -269,23 +345,28 @@ class ContactCore:
                  if self.phase != ALIGNED_CANDIDATE:
                      self.reason = 'VALVE_HOLD'
                      return self._result(events)
@@ -541,7 +586,7 @@ index 3b66cef..37a33c3 100644
          if self.phase == ALIGNED_CANDIDATE:
              return self._result(events)
          if self.phase == ALIGNING and seated:
-@@ -307,8 +386,11 @@ class ContactCore:
+@@ -307,8 +388,11 @@ class ContactCore:
                  self.fail('CONTACT_LOST')
              return self._result(events)
          self.contact_loss_pending = False
@@ -554,7 +599,7 @@ index 3b66cef..37a33c3 100644
          max_change = f['max_acceleration_mps2'] * dt
          bounded = min(max(desired, -speed_limit), speed_limit)
          velocity = self.forward_velocity + min(max(bounded - self.forward_velocity, -max_change), max_change)
-@@ -343,7 +425,8 @@ class ContactCore:
+@@ -343,7 +427,8 @@ class ContactCore:
  
      def _result(self, events=()):
          return StepResult(self.phase, self.reason, self.forward_velocity, self.axial, self.seat_mean,

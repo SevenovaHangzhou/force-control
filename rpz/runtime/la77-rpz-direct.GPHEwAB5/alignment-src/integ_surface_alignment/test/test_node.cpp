@@ -3,6 +3,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -504,6 +506,11 @@ TEST_F(AlignmentNodeTest, FieldTareRetriesTheLatestWindowAfterInitialVibration)
   params.emplace_back("tare.force_std_n", 2.0);
   params.emplace_back("tare.moment_std_nm", 0.2);
   config.parameter_overrides(params);
+  const auto record_dir = std::filesystem::temp_directory_path() /
+    ("rpz-stats-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  auto with_directory = config.parameter_overrides();
+  with_directory.emplace_back("tare.trace_dir", record_dir.string());
+  config.parameter_overrides(with_directory);
   setup_node(config);
   inputs(0.0);
   ASSERT_TRUE(wait([&]() { return values["pose_synchronized"] == "true"; }));
@@ -522,4 +529,35 @@ TEST_F(AlignmentNodeTest, FieldTareRetriesTheLatestWindowAfterInitialVibration)
   EXPECT_EQ(values["tare_quality"], "normal");
   EXPECT_EQ(values["tare_source"], "stddev_sliding");
   EXPECT_LT(std::stod(values["tare_std_2"]), 2.0);
+  const auto success_file = values["tare_stats_file"];
+  auto read = [&](const std::string & filename) {
+      std::ifstream in(record_dir / filename);
+      EXPECT_TRUE(in.is_open());
+      std::string contents{std::istreambuf_iterator<char>{in}, std::istreambuf_iterator<char>{}};
+      EXPECT_EQ(std::count(contents.begin(), contents.end(), '\n'), 7);
+      return contents;
+    };
+  EXPECT_NE(read(success_file).find("TARE_READY"), std::string::npos);
+  ASSERT_TRUE(request("stop").success);
+  inputs(.25);
+  ASSERT_TRUE(request("start").success);
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  int sample = 0;
+  while (values["phase"] != "FAULT" && std::chrono::steady_clock::now() < until) {
+    inputs(.25, sample++ % 2 == 0 ? .35 : -.35);
+    pump(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(values["reason"], "TARE_UNSTABLE");
+  EXPECT_GT(std::stod(values["tare_std_3"]), .2);
+  const auto failed_file = values["tare_stats_file"];
+  EXPECT_NE(failed_file, success_file);
+  const auto failed_record = read(failed_file);
+  EXPECT_NE(failed_record.find("TARE_UNSTABLE"), std::string::npos);
+  EXPECT_NE(failed_record.find(",Mx,N*m,"), std::string::npos);
+  EXPECT_NE(failed_record.find(",true,"), std::string::npos);
+  std::filesystem::remove(record_dir / success_file);
+  std::filesystem::remove(record_dir / failed_file);
+  const auto trace_file = values["tare_trace_file"];
+  if (!trace_file.empty() && trace_file != "WRITE_FAILED") { std::filesystem::remove(record_dir / trace_file); }
+  std::filesystem::remove(record_dir);
 }

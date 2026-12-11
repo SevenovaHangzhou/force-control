@@ -1,6 +1,6 @@
 # RPZ执行流
 
-> 2026-12-11 新增 r2.4-field 现场滑动去皮候选。双臂使用 0.2 s 标准差滑窗，最多等待 2 s。 [r2.4-field 版本说明](docs/versions/r2.4-field.md)
+> 2026-12-11 新增 r2.4-field 现场滑动去皮候选。双臂使用 0.2 s 标准差滑窗，最多等待 2 s。 [r2.4.1-field 去皮统计](docs/versions/r2.4.1-field.md) · [r2.4-field 版本说明](docs/versions/r2.4-field.md)
 
 ## 当前版本
 
@@ -8,6 +8,7 @@
 
 | 版本 | 优化方向 |
 | --- | --- |
+| [r2.4.1-field（候选）](docs/versions/r2.4.1-field.md) | 每次去皮记录六轴统计并标记超限轴 |
 | [r2.4-field（候选）](docs/versions/r2.4-field.md) | 双臂采用 0.2 s 标准差滑窗，最多等待 2 s |
 | [r2.3](docs/versions/r2.3.md) | 分开贴稳与保持判据，新增 PARTIAL、按侧吸附确认和分段数据 |
 | [r2.2](docs/versions/r2.2.md) | 接入双臂联合执行器和联合停稳回执 |

@@ -97,11 +97,13 @@ private:
   bool use_cached_tare();
   void assess_stable_tare(bool deadline);
   void save_tare_trace();
+  void save_tare_stats(const std::string & reason);
   Samples<13> stability_samples_, tare_trace_samples_;
   std::array<double, 6> tare_half_delta_{};
   std::string tare_quality_{"none"}, tare_failure_{}, tare_trace_file_{}, tare_trace_dir_{};
   double tare_pose_delta_m_{0.0}, tare_pose_delta_rad_{0.0}, tare_pose_range_m_{0.0};
-  double tare_window_start_{0.0};
+  double tare_window_start_{0.0}, tare_stats_end_{0.0};
+  std::string tare_stats_file_;
   bool stable_tare_{false}, stddev_tare_{false}, allow_degraded_tare_{true};
   struct TareSample {
     std::int64_t stamp;

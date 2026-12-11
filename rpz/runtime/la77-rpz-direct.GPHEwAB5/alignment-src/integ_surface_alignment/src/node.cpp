@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -176,6 +177,10 @@ void SurfaceAlignmentNode::fail(const std::string & reason)
   output_valid_ = false;
   if (core_ && core_->result().phase != Phase::FAULT) {
     core_->fail(reason);
+    if (taring_ && (stable_tare_ || stddev_tare_)) {
+      tare_quality_ = "failed";
+      save_tare_stats(reason);
+    }
     publish_event(reason);
     clear_session(false);
   }
@@ -424,6 +429,10 @@ void SurfaceAlignmentNode::confirm_contact_stop(Trigger::Response & response)
 
 void SurfaceAlignmentNode::clear_session(bool clear_metrics)
 {
+  if (taring_ && clear_metrics && (stable_tare_ || stddev_tare_)) {
+    tare_quality_ = "aborted";
+    save_tare_stats("TARE_ABORTED");
+  }
   taring_ = tare_ready_ = valve_notified_ = in_window_ = false;
   in_hold_window_ = false;
   if (clear_metrics) {
@@ -439,6 +448,8 @@ void SurfaceAlignmentNode::clear_session(bool clear_metrics)
   tare_quality_ = "none";
   tare_failure_.clear();
   tare_trace_file_.clear();
+  tare_stats_file_.clear();
+  tare_stats_end_ = 0.0;
   tare_half_delta_.fill(0.0);
   tare_pose_delta_m_ = tare_pose_delta_rad_ = tare_pose_range_m_ = 0.0;
   tare_source_ = "none";
@@ -505,6 +516,52 @@ bool SurfaceAlignmentNode::use_cached_tare()
   return true;
 }
 
+void SurfaceAlignmentNode::save_tare_stats(const std::string & reason)
+{
+  if (!tare_stats_file_.empty()) { return; }
+  namespace fs = std::filesystem;
+  try {
+    const char * home = std::getenv("HOME");
+    const auto default_root = home && *home ?
+      fs::path(home) / ".local/state" : fs::temp_directory_path();
+    const auto directory = tare_trace_dir_.empty() ? default_root / "la77-rpz-tare" :
+      fs::path(tare_trace_dir_);
+    fs::create_directories(directory);
+    auto node = std::string(get_node_base_interface()->get_fully_qualified_name());
+    auto file_node = node;
+    std::replace(file_node.begin(), file_node.end(), '/', '_');
+    const auto path = directory /
+      (file_node + "_" + std::to_string(input_floor_) + "_" + std::to_string(session_) + "_stats.csv");
+    std::ofstream out(path);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out << "node,session,started_ns,window_end_s,window_s,wait_ms,quality,reason,failed_checks,"
+      "sample_count,axis,unit,mean,stddev,std_limit,std_over_limit,half_mean_delta\n";
+    const auto wait_ms = std::chrono::duration<double, std::milli>(SteadyClock::now()-session_started_).count();
+    const std::array<const char *, 6> names{"Fx", "Fy", "Fz", "Mx", "My", "Mz"};
+    out << std::fixed << std::setprecision(9);
+    for (std::size_t i = 0; i < names.size(); ++i) {
+      const double limit = i < 3 ? tare_force_std_n_ : tare_moment_std_nm_;
+      out << node << ',' << session_ << ',' << input_floor_ << ',';
+      if (tare_count_ > 0) { out << tare_stats_end_; }
+      out << ',' << tare_duration_s_ << ',' << wait_ms << ',' << tare_quality_ << ','
+          << reason << ",\"" << tare_failure_ << "\"," << tare_count_ << ',' << names[i] << ','
+          << (i < 3 ? "N" : "N*m") << ',';
+      if (tare_count_ > 0) { out << tare_mean_[i] << ',' << tare_std_[i]; }
+      else { out << ','; }
+      out << ',' << limit << ',';
+      if (tare_count_ > 0) {
+        out << (tare_std_[i] > limit ? "true" : "false") << ',' << tare_half_delta_[i];
+      } else { out << ','; }
+      out << '\n';
+    }
+    out.close();
+    tare_stats_file_ = path.filename().string();
+  } catch (const std::exception & error) {
+    tare_stats_file_ = "WRITE_FAILED";
+    RCLCPP_ERROR(get_logger(), "Tare statistics write failed: %s", error.what());
+  }
+}
+
 void SurfaceAlignmentNode::save_tare_trace()
 {
   namespace fs = std::filesystem;
@@ -561,6 +618,7 @@ void SurfaceAlignmentNode::assess_stable_tare(bool deadline)
     return;
   }
   tare_count_ = stability_samples_.size();
+  tare_stats_end_ = end;
   if (stddev_tare_) {
     // Match Motion field statistics over the most recent full source-time window.
     tare_mean_.fill(0.0);
@@ -629,6 +687,7 @@ void SurfaceAlignmentNode::assess_stable_tare(bool deadline)
     return;
   }
   tare_quality_ = mean_ok ? "normal" : "degraded";
+  save_tare_stats(mean_ok ? "TARE_READY" : "TARE_DEGRADED");
   if (!mean_ok) { save_tare_trace(); }
   taring_ = false;
   tare_ready_ = true;
@@ -905,6 +964,7 @@ void SurfaceAlignmentNode::publish_status(const std::string & reason)
   add("tare_quality", tare_quality_);
   add("tare_failure", tare_failure_);
   add("tare_trace_file", tare_trace_file_);
+  add("tare_stats_file", tare_stats_file_);
   add("tare_pose_delta_m", std::to_string(tare_pose_delta_m_));
   add("tare_pose_delta_rad", std::to_string(tare_pose_delta_rad_));
   add("tare_pose_range_m", std::to_string(tare_pose_range_m_));

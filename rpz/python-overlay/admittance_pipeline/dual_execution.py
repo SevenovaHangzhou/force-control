@@ -28,7 +28,7 @@ ARM_METRICS = (
 
 
 TARE_FIELDS = (
-    "tare_quality", "tare_failure", "tare_trace_file", "tare_latency_ms", "tare_pose_delta_m",
+    "tare_quality", "tare_failure", "tare_trace_file", "tare_stats_file", "tare_latency_ms", "tare_pose_delta_m",
     "tare_pose_delta_rad", "tare_pose_range_m",
     *(f"tare_std_{axis}" for axis in range(6)),
     *(f"tare_half_delta_{axis}" for axis in range(6)),

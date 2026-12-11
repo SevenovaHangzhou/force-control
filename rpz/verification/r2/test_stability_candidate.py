@@ -125,6 +125,51 @@ def verify(module):
 
 
 
+def verify_tare_csv(module):
+    import csv
+    import tempfile
+    from types import SimpleNamespace
+    # The standalone patch fixture has no ROS Rolling transport.
+    import importlib.util
+    if importlib.util.find_spec('deployment.rolling_arm') is None:
+        import types
+        rolling = types.ModuleType('deployment.rolling_arm')
+        rolling.LEAD, rolling.WINDOW = 30_000_000, 160_000_000
+        sys.modules[rolling.__name__] = rolling
+    from deployment.admittance_exec import AdmittanceSession
+
+    cfg = module.load_config()
+    with tempfile.TemporaryDirectory(prefix='rpz-tare-log-') as directory:
+        cfg['tare']['trace_dir'] = directory
+        messages = []
+        host = SimpleNamespace(event=messages.append)
+        line = {'per_side': {side: {'distances': [0., .05]} for side in ('left', 'right')}}
+        session = AdmittanceSession(host, line, ('left', 'right'), config=cfg)
+        pose = [0., 0., 0., 0., 0., 0., 1.]
+        readings = {'left': lambda i: [.25, 0., 0., 0., 0., 0.],
+                    'right': lambda i: [.25, 0., 0., (-1)**i * .35, 0., 0.]}
+        for side, samples in readings.items():
+            tare = session.tares[side]
+            tare.bias_applied = True
+            for i in range(21):
+                tare.add(i*.01, samples(i), .1, pose)
+            tare.assess(deadline=True)
+            reason = tare.error or 'TARE_READY'
+            session.record_tare_result(side, reason)
+            session.record_tare_result(side, reason)
+            filename = session.outcome[side]['tare_stats_file']
+            with (Path(directory) / filename).open(encoding='utf-8', newline='') as file:
+                rows = list(csv.DictReader(file))
+            assert [row['axis'] for row in rows] == ['Fx', 'Fy', 'Fz', 'Mx', 'My', 'Mz']
+            assert len([row for row in rows if row['std_over_limit'] == 'True']) == (side == 'right')
+            assert all(row['reason'] == reason for row in rows)
+            if side == 'right':
+                assert rows[3]['std_over_limit'] == 'True' and float(rows[3]['std_limit']) == .2
+        assert len(messages) == 2
+        print('Motion CSV: both outcomes have six rows, Mx failure is explicit, no duplicate records')
+
+
+
 def replay(module, bag):
     with closing(sqlite3.connect(bag.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         def rows(name):
@@ -170,5 +215,6 @@ if __name__ == '__main__':
     sys.path.insert(0, str(a.motion_candidate))
     from deployment import force_contact
     verify(force_contact)
+    verify_tare_csv(force_contact)
     for bag in a.bags:
         replay(force_contact, bag)
