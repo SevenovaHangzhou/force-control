@@ -79,6 +79,12 @@ class RosSourceTest(unittest.TestCase):
         self.assertIs(st["enabled"], False)
         self.assertEqual(st["other"], {"updown": -0.2})
         self.assertIn("首帧", self.node.get_logger().lines[0][1])
+        # 腕部 LA77 从同一条消息里按名字取；名字不对的条目（left_wrist_ft）不会被当成六维力
+        ft = st["arms"]["left"]["ft"]
+        self.assertEqual(ft["raw"], [100000, 101000, 102000, 103000, 104000, 105000])
+        self.assertEqual(ft["wrench"], [10.0, 10.1, 10.2, 10.3, 10.4, 10.5])
+        self.assertEqual((ft["counter"], ft["status"], ft["temp_raw"]), (4242, 0, 300))
+        self.assertEqual(st["arms"]["right"]["ft"]["wrench"][0], -20.0)
 
     def test_stop_closes_ros_exactly_once(self):
         self.start()

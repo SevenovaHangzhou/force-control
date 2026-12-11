@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
-"""把 robot_description 的整机 URDF 转成测试台用的轻量模型 model.js。
-用法: python3 build_model.py <robot_description 目录> <输出 model.js>
-每个 visual 网格做减面、16 位量化后以 base64 内嵌；运动链（关节原点、轴、限位）原样保留。"""
-import sys, json, base64, hashlib, xml.etree.ElementTree as ET
+"""把整机 URDF 转成测试台用的轻量模型 model.js。
+用法: python3 build_model.py <robot_description 目录> <输出 model.js> [--urdf 实际加载的.urdf] [--reuse 旧的 model.js]
+  --urdf   运动链、质量、质心取自这份 URDF（例如从工控机导出的实际加载版本）；不给则用目录里的 robot_alfav3_mobile.urdf
+  --reuse  网格没变时直接沿用旧 model.js 里已经减好面的网格，不用重新处理（也就不需要 trimesh）
+每个 visual 网格做减面、16 位量化后以 base64 内嵌；运动链（关节原点、轴、限位）和各连杆质量、质心原样保留。"""
+import sys, json, base64, hashlib, argparse, xml.etree.ElementTree as ET
 from pathlib import Path
-import numpy as np, trimesh, fast_simplification
+import numpy as np
 
-root_dir, out = Path(sys.argv[1]), Path(sys.argv[2])
-urdf = root_dir / "urdf" / "robot_alfav3_mobile.urdf"
+ap = argparse.ArgumentParser(); ap.add_argument("root_dir"); ap.add_argument("out"); ap.add_argument("--urdf"); ap.add_argument("--reuse")
+args = ap.parse_args()
+root_dir, out = Path(args.root_dir), Path(args.out)
+urdf = Path(args.urdf) if args.urdf else root_dir / "urdf" / "robot_alfav3_mobile.urdf"
 raw = urdf.read_bytes(); r = ET.fromstring(raw)
 f3 = lambda s, d=(0, 0, 0): [float(x) for x in s.split()] if s else list(d)
+old = json.loads(Path(args.reuse).read_text().split("=", 1)[1].rstrip().rstrip(";")) if args.reuse else None
+if old is None: import trimesh
 
 def cluster(V, F, tgt):
     """顶点聚类减面：把落在同一小格里的顶点并成它们的平均点。对不封闭、零件很碎的 CAD 网格也稳定，
@@ -40,6 +46,13 @@ def budget(n_faces, link):
 links, total_tris, src_tris = {}, 0, 0
 for l in r.findall("link"):
     vis = []
+    if old is not None:   # 沿用旧网格：要求每个连杆的 visual 数量、位姿都没变
+        vis = old["links"][l.get("name")]; src = l.findall("visual")
+        assert len(vis) == len([v for v in src if v.find("geometry/mesh") is not None]), l.get("name")
+        for a, v in zip(vis, [v for v in src if v.find("geometry/mesh") is not None]):
+            o = v.find("origin")
+            assert np.allclose(a["xyz"], f3(o.get("xyz") if o is not None else None)) and np.allclose(a["rpy"], f3(o.get("rpy") if o is not None else None)), l.get("name")
+        total_tris += sum(a["nf"] for a in vis); links[l.get("name")] = vis; continue
     for v in l.findall("visual"):
         m = v.find("geometry/mesh")
         if m is None: continue
@@ -72,8 +85,16 @@ for j in r.findall("joint"):
                    "axis": f3(a.get("xyz") if a is not None else None, (0, 0, 1)),
                    "lower": float(lim.get("lower")) if lim is not None and lim.get("lower") else None,
                    "upper": float(lim.get("upper")) if lim is not None and lim.get("upper") else None})
+# 各连杆的质量（kg）和质心（m，连杆坐标系）。没有 inertial 的连杆不出现在表里，按 0 质量处理
+inertials = {}
+for l in r.findall("link"):
+    i = l.find("inertial")
+    if i is None or i.find("mass") is None: continue
+    o = i.find("origin")
+    inertials[l.get("name")] = {"m": float(i.find("mass").get("value")), "c": f3(o.get("xyz") if o is not None else None)}
 children = {j["child"] for j in joints}
-model = {"source": "robot_description urdf/robot_alfav3_mobile.urdf", "urdf_sha256": hashlib.sha256(raw).hexdigest(),
-         "root": next(n for n in links if n not in children), "links": links, "joints": joints}
+model = {"source": urdf.name, "urdf_sha256": hashlib.sha256(raw).hexdigest(),
+         "root": next(n for n in links if n not in children), "gravity": [0, 0, -9.80665],
+         "links": links, "joints": joints, "inertials": inertials}
 out.write_text("window.ROBOT_MODEL=" + json.dumps(model, separators=(",", ":")) + ";\n")
-print(f"links {len(links)} joints {len(joints)} triangles {src_tris} -> {total_tris}, {out.stat().st_size/1e6:.2f} MB")
+print(f"links {len(links)} joints {len(joints)} inertials {len(inertials)} triangles {src_tris} -> {total_tris}, {out.stat().st_size/1e6:.2f} MB")

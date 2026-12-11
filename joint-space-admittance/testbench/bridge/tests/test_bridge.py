@@ -14,6 +14,16 @@ from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
 
 WEB = HERE.parent.parent
 SAMPLE = WEB / "sample_20261210.csv"
+SAMPLE_FT = WEB / "sample_20261211_la77.csv"
+
+
+def with_wrist(joints, left=(193916.0, 221541.0, 238086.0, -4458.0, 7825.0, 10813.0)):
+    """加上腕部 LA77 的条目（数值取自 12-11 实测的一帧）。"""
+    joints = dict(joints)
+    joints["left_wrist_force_sensor"] = {**{f"channel_{i + 1}_raw": v for i, v in enumerate(left)},
+                                         "status_code_raw": 0.0, "sample_counter_raw": 8594513.0, "temperature_raw": 312.0}
+    joints["right_wrist_force_sensor"] = {**{f"channel_{i + 1}_raw": float(i) for i in range(6)}, "status_code_raw": 0.0, "sample_counter_raw": 77.0}
+    return joints
 
 
 def joints_rolling_order():
@@ -84,6 +94,34 @@ class MapperTest(unittest.TestCase):
         self.assertEqual(m["faults"], [{"joint": "left_joint5", "code": 0x7500}])
         self.assertEqual(m["other"], {"updown": -0.25, "H1_joint": 0.1})
 
+    def test_wrist_ft_raw_and_scaled(self):
+        self.assertIsNone(self.msg["arms"]["left"]["ft"])                 # 话题里没有传感器条目：null，不是 0
+        ft = br.Mapper().state(with_wrist(joints_rolling_order()), 0)["arms"]["left"]["ft"]
+        self.assertEqual(ft["raw"], [193916, 221541, 238086, -4458, 7825, 10813])          # 原始计数原样
+        self.assertEqual(ft["wrench"], [19.3916, 22.1541, 23.8086, -0.4458, 0.7825, 1.0813])  # ÷10000 → N、N·m
+        self.assertEqual((ft["counter"], ft["status"], ft["temp_raw"]), (8594513, 0, 312))
+        right = br.Mapper().state(with_wrist(joints_rolling_order()), 0)["arms"]["right"]["ft"]
+        self.assertEqual(right["wrench"][5], 0.0005)
+        self.assertIsNone(right["temp_raw"])                              # 没有的接口是 null
+
+    def test_wrist_ft_incomplete_is_null(self):
+        for bad in (float("nan"), None):
+            j = with_wrist(joints_rolling_order())
+            j["left_wrist_force_sensor"] = dict(j["left_wrist_force_sensor"], channel_3_raw=bad)
+            m = br.Mapper().state(j, 0)
+            self.assertIsNone(m["arms"]["left"]["ft"])                    # 缺一个通道就整体不给，不拿 0 顶替
+            self.assertIsNotNone(m["arms"]["right"]["ft"])
+            json.dumps(m, allow_nan=False)
+        j = with_wrist(joints_rolling_order())
+        del j["left_wrist_force_sensor"]["channel_6_raw"]
+        self.assertIsNone(br.Mapper().state(j, 0)["arms"]["left"]["ft"])
+
+    def test_wrist_ft_does_not_disturb_joints(self):
+        a, b = self.msg, br.Mapper().state(with_wrist(joints_rolling_order()), 1.0)
+        for side in ("left", "right"):
+            self.assertEqual({k: v for k, v in a["arms"][side].items() if k != "ft"}, {k: v for k, v in b["arms"][side].items() if k != "ft"})
+        self.assertEqual(a.get("enabled"), b.get("enabled"))
+
     def test_one_arm_only(self):
         j = {k: v for k, v in joints_rolling_order().items() if k.startswith("left")}
         self.assertEqual(list(br.Mapper().state(j, 0)["arms"]), ["left"])
@@ -127,6 +165,22 @@ class PiecesTest(unittest.TestCase):
         self.assertNotIn("enabled", m)                                     # 样本里没有状态字
 
 
+    @unittest.skipUnless(SAMPLE_FT.is_file(), "六维力样本 CSV 不在")
+    def test_la77_sample_csv(self):
+        fr = br.load_csv(SAMPLE_FT)
+        self.assertEqual(len(fr), 3164)
+        _, j0 = fr[0]
+        self.assertEqual(j0["left_wrist_force_sensor"]["channel_1_raw"], 193916.0)
+        self.assertAlmostEqual(j0["updown"]["position"], -0.085135, places=6)
+        self.assertNotIn("torque_permille", j0["left_joint1"])             # 这批录包里没有电流
+        m = br.Mapper().state(j0, 0)
+        self.assertEqual(m["arms"]["left"]["ft"]["wrench"][:3], [19.3916, 22.1541, 23.8086])
+        self.assertEqual(m["arms"]["left"]["ft"]["status"], 0)
+        self.assertEqual(m["arms"]["left"]["cur_permille"], [None] * 7)
+        self.assertAlmostEqual(m["other"]["updown"], -0.085135, places=6)
+        self.assertTrue(all(br.Mapper().state(j, 0)["arms"]["right"]["ft"] is not None for _, j in fr[::200]))
+
+
 class ServerTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.latest = br.Latest()
@@ -149,11 +203,17 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         ws = await self.client.ws_connect("/ws")
         hello = json.loads((await ws.receive(timeout=2)).data)
         self.assertEqual((hello["type"], hello["protocol"]), ("hello", 1))
-        self.assertEqual(hello["capabilities"], {"sensor_torque": True, "motion": False, "admittance": False, "write": False, "tau_ext_zeroed": False})
+        self.assertEqual(hello["capabilities"], {"sensor_torque": True, "wrist_ft": True, "motion": False, "admittance": False, "write": False, "tau_ext_zeroed": False})
+        self.assertEqual(hello["ft"], {"scale": 1e-4, "sensors": {"left": "left_wrist_force_sensor", "right": "right_wrist_force_sensor"},
+                                       "frame": {"left": "left_ft_sensor_link", "right": "right_ft_sensor_link"}})
         self.assertEqual(hello["arms"]["right"]["joints"][0], "right_joint1")
         self.latest.put(joints_rolling_order(), 10.0)
         st = await self.recv(ws, "state")
         self.assertEqual(len(st["arms"]["left"]["q"]), 7)
+        self.assertIsNone(st["arms"]["left"]["ft"])
+        self.latest.put(with_wrist(joints_rolling_order()), 10.02)
+        st = await self.recv(ws, "state")
+        self.assertEqual(st["arms"]["left"]["ft"]["wrench"][2], 23.8086)
         await ws.send_str(json.dumps({"type": "set_params", "id": 3, "arm": "left", "joints": []}))
         self.assertFalse((await self.recv(ws, "ack"))["ok"])
         await ws.send_str("不是 JSON")                                      # 坏消息不能让连接断掉
@@ -179,6 +239,8 @@ class ServerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status, 200)
         self.assertIn("关节导纳测试台", await r.text())
         self.assertEqual((await self.client.get("/model.js")).status, 200)
+        self.assertEqual((await self.client.get("/dyn.js")).status, 200)
+        self.assertEqual((await self.client.get("/favicon.ico")).status, 204)
         for bad in ("/bridge/admittance_bridge.py", "/..%2Fsecret.html", "/tools", "/nope.js"):
             self.assertEqual((await self.client.get(bad)).status, 404, bad)
 

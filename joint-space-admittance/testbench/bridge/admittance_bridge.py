@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""关节导纳测试台 · 只读桥接
+"""关节导纳测试台 · 只读桥接 v0.5.0
 
-把工控机上的关节反馈转成测试台页面的 WebSocket 协议（版本 1），并用 HTTP 提供页面文件。
+把工控机上的关节反馈和腕部 LA77 六维力原始数据转成测试台页面的 WebSocket 协议（版本 1），并用 HTTP 提供页面文件。
 只读：不发布任何 ROS 话题、不调用任何服务、不使能、不复位，收到的运动类命令一律拒绝。
 
 两种数据源：
   真机    python3 admittance_bridge.py
           订阅 /rt_internal_state_broadcaster/dynamic_joint_states（control_msgs/DynamicJointState）
+          关节和 LA77 都从这一个话题里取，没有新增订阅
   回放    python3 admittance_bridge.py --replay 三代机_关节状态实机只读样本_20261210.csv
           不需要 ROS，用来在任何电脑上验证页面和桥接
 
@@ -39,6 +40,11 @@ OTHER_JOINTS = ("updown", "H1_joint", "H2_joint")  # 升降（m）和头部（ra
 # DynamicJointState 里的接口名（与 hw_ethercat profile 的 state_interface 一致）
 IFACE = {"position": "position", "velocity": "velocity", "permille": "torque_permille",
          "sensor_mnm": "sensor_torque_mnm", "status": "status_word", "error": "error_code"}
+# 腕部六维力（LA77）：同一个话题里的传感器条目。六个通道是原始计数，× FT_SCALE 得 N、N·m（与现有净力采集器的 /10000 一致）
+FT_SENSORS = {side: f"{side}_wrist_force_sensor" for side in ARMS}
+FT_CHANNELS = [f"channel_{i}_raw" for i in range(1, 7)]
+FT_EXTRA = {"counter": "sample_counter_raw", "status": "status_code_raw", "temp_raw": "temperature_raw"}
+FT_SCALE = 1e-4
 STATIC_SUFFIXES = {".html": "text/html", ".js": "application/javascript", ".csv": "text/csv"}
 
 
@@ -64,10 +70,28 @@ class Mapper:
     - tau_cur：只有给了该关节的 nm_per_permille 系数才输出，否则 null。系数目前现场未确认，默认全空。
     - tau_sensor：0x3B69 原值 mN·m ÷ 1000，保留设备符号和零点。接口不存在填 null；读到 0 就填 0，由页面判断是否恒零。
     - tau_model、tau_ext：现场没有，不输出（页面按缺失处理）。
+    - ft：该臂腕部 LA77 的一帧。raw 是六个通道的原始计数，wrench = raw × 1e-4（Fx Fy Fz N，Tx Ty Tz N·m，传感器坐标系，
+      未扣重力、未扣零偏）；counter 是传感器采样计数，status 是状态码（0 正常），都原样转发。
+      六个通道缺任何一个就整体填 null，不拿 0 顶替。重力补偿和零偏在页面里算，桥接不做。
     """
 
-    def __init__(self, nm_per_permille=None):
+    def __init__(self, nm_per_permille=None, ft_scale=FT_SCALE):
         self.nm_per_permille = dict(nm_per_permille or {})
+        self.ft_scale = ft_scale
+
+    def ft(self, joints, side):
+        v = joints.get(FT_SENSORS[side])
+        if not v:
+            return None
+        raw = [finite(v.get(c)) for c in FT_CHANNELS]
+        if any(x is None for x in raw):
+            return None
+        whole = lambda x: int(x) if float(x).is_integer() else x
+        out = {"raw": [whole(x) for x in raw], "wrench": [rnd(x * self.ft_scale, 4) for x in raw]}
+        for key, iface in FT_EXTRA.items():
+            x = finite(v.get(iface))
+            out[key] = None if x is None else whole(x)
+        return out
 
     def state(self, joints, t):
         arms, enabled, unknown, faults = {}, [], 0, []
@@ -97,6 +121,7 @@ class Mapper:
                           "tau_cur": tc if any(x is not None for x in tc) else None,
                           "tau_model": None,
                           "tau_sensor": ts if any(x is not None for x in ts) else None,
+                          "ft": self.ft(joints, side),
                           "admittance": False}
         msg = {"type": "state", "t": round(t, 4), "arms": arms}
         # 只要有一轴确认未使能就是 false；要报 true 必须每一轴的状态字都拿到了。其余情况不下结论。
@@ -165,7 +190,8 @@ class StaleWatch:
 # ---------------------------------------------------------------- 数据源
 
 def load_csv(path):
-    """读 Codex 导出的实机只读样本。返回 [(elapsed_s, {关节名: {接口: 值}})]。空单元格 = 该接口不存在。"""
+    """读实机只读样本。返回 [(elapsed_s, {条目名: {接口: 值}})]。空单元格 = 该接口不存在。
+    认两类列：<关节名>_<字段>（Codex 导出的关节样本），以及 <side>_wrist_<接口名>、updown_position_m（带六维力的样本）。"""
     cols = {"position_rad": IFACE["position"], "velocity_rad_s": IFACE["velocity"],
             "current_permille_reported": IFACE["permille"], "torque_0x3B69_mnm": IFACE["sensor_mnm"]}
     frames = []
@@ -182,6 +208,13 @@ def load_csv(path):
             joints = {}
             for key, val in row.items():
                 if not key or val is None or val.strip() == "":
+                    continue
+                side, _, rest = key.partition("_wrist_")          # 腕部六维力：<side>_wrist_<接口名>
+                if side in FT_SENSORS and (rest in FT_CHANNELS or rest in FT_EXTRA.values()):
+                    joints.setdefault(FT_SENSORS[side], {})[rest] = float(val)
+                    continue
+                if key in ("updown_position_m", "H1_joint_position_rad", "H2_joint_position_rad"):
+                    joints.setdefault(key.rsplit("_position_", 1)[0], {})[IFACE["position"]] = float(val)
                     continue
                 for suffix, iface in cols.items():
                     if key.endswith("_" + suffix):
@@ -367,7 +400,8 @@ def make_app(latest, web_dir, label, source, mapper=None, rate_hz=50, stale_s=0.
     mapper = mapper or Mapper()
     hello = {"type": "hello", "protocol": PROTOCOL, "rate_hz": rate_hz, "label": label, "source": source,
              "arms": {side: {"joints": ARMS[side], **LIMITS[side]} for side in ARMS},
-             "capabilities": {"sensor_torque": True, "motion": False, "admittance": False, "write": False, "tau_ext_zeroed": False}}
+             "capabilities": {"sensor_torque": True, "wrist_ft": True, "motion": False, "admittance": False, "write": False, "tau_ext_zeroed": False},
+             "ft": {"scale": mapper.ft_scale, "sensors": FT_SENSORS, "frame": {side: f"{side}_ft_sensor_link" for side in ARMS}}}
     rate = {"n": 0, "t": time.monotonic()}
 
     async def send_all(msg):
@@ -426,6 +460,8 @@ def make_app(latest, web_dir, label, source, mapper=None, rate_hz=50, stale_s=0.
 
     async def static(request):
         name = request.match_info.get("name") or "index.html"
+        if name == "favicon.ico":      # 浏览器会自己来要图标：没有，但也不算错
+            return web.Response(status=204)
         path = Path(web_dir) / name
         if Path(name).name != name or path.suffix not in STATIC_SUFFIXES or not path.is_file():
             raise web.HTTPNotFound()
