@@ -59,7 +59,7 @@ header{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:
 <header>
   <div class="brand">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="18" r="2.4"/><circle cx="13" cy="8" r="2.4"/><path d="M7.4 16l4.2-6M15 9.4l4.5 3.6M19.5 13v4"/></svg>
-    关节导纳测试台 <small>v0.3</small>
+    关节导纳测试台 <small>v0.4</small>
   </div>
   <div class="seg" id="armSeg" role="group" aria-label="选择手臂"><button data-arm="left" class="sel">左臂</button><button data-arm="right">右臂</button></div>
   <span class="grow"></span>
@@ -70,6 +70,9 @@ header{display:flex;align-items:center;gap:14px;padding:10px 18px;border-bottom:
     <label for="wsUrl">工控机桥接地址</label>
     <input type="text" id="wsUrl" placeholder="ws://工控机地址:18150/ws">
     <div class="row"><button class="btn pri" id="connBtn">连接真机</button><button class="btn" id="simBtn">模拟演示</button></div>
+    <label>回放录好的数据（只看信号，不能下发命令）</label>
+    <div class="row"><button class="btn" id="rpSample">合成关节反馈</button><button class="btn" id="rpOpen">打开 CSV…</button></div>
+    <input type="file" id="rpFile" accept=".csv,text/csv" hidden>
   </div>
 </header>
 
@@ -89,7 +92,9 @@ main{flex:1;display:grid;grid-template-columns:228px minmax(0,1fr) 420px;gap:12p
 .jrow .bar i{position:absolute;top:0;bottom:0;background:var(--accent);border-radius:2px}
 .jrow .bar::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--faint)}
 .jrow.over .bar i{background:var(--bad)}.jrow.over .v{color:var(--bad)}
-.jrow .top{display:flex;justify-content:space-between;align-items:baseline}
+.jrow .top{display:flex;justify-content:space-between;align-items:baseline;gap:6px}
+.jrow em{font-style:normal;font-size:10.5px;color:var(--faint);margin-right:auto;white-space:nowrap}
+.jrow .v small{font-size:10px;color:var(--faint);margin-left:3px}
 #detail{margin-top:auto;border-top:1px solid var(--line);padding:12px 6px 0;display:grid;grid-template-columns:1fr 1fr;gap:10px 8px}
 #detail div span{display:block;font-size:11px;color:var(--faint)}
 #detail div b{font:500 15px var(--mono)}
@@ -110,7 +115,8 @@ main{flex:1;display:grid;grid-template-columns:228px minmax(0,1fr) 420px;gap:12p
 body.sim #simBox{display:block}
 #simBox .btn{font-size:12px;padding:4px 11px;border-color:rgba(245,181,71,.5);color:var(--warn);background:rgba(11,14,19,.8)}
 #chartCard{padding:12px 14px 10px;display:flex;flex-direction:column;gap:6px;height:236px;flex:none}
-.chead{display:flex;align-items:baseline;gap:14px}
+.chead{display:flex;align-items:baseline;gap:14px;white-space:nowrap}
+.chead h2{overflow:hidden;text-overflow:ellipsis;min-width:60px}
 .chead h2{font-size:13px;font-weight:600;margin:0}
 .chead .kv{font-size:12px;color:var(--dim)}.chead .kv b{font:500 13px var(--mono);color:var(--text);margin-left:4px}
 .chead label{font-size:12px;color:var(--dim);display:flex;align-items:center;gap:5px;cursor:pointer}
@@ -118,11 +124,11 @@ body.sim #simBox{display:block}
 </style>
 <main>
 <nav class="panel" id="rail" aria-label="关节列表">
-  <p class="eyebrow"><span id="armName">左臂</span> · 外力矩 N·m</p>
+  <p class="eyebrow"><span id="armName">左臂</span> · 观测信号</p>
   <div id="jrows"></div>
   <div id="detail">
     <div><span>位置 °</span><b id="dQ">—</b></div><div><span>速度 °/s</span><b id="dV">—</b></div>
-    <div><span>电流估计 N·m</span><b id="dC">—</b></div><div><span>模型 N·m</span><b id="dM">—</b></div>
+    <div><span id="dCl">电流估计 N·m</span><b id="dC">—</b></div><div><span id="dMl">模型 N·m</span><b id="dM">—</b></div>
   </div>
 </nav>
 
@@ -137,10 +143,11 @@ body.sim #simBox{display:block}
   </div>
   <div class="panel" id="chartCard">
     <div class="chead">
-      <h2><span id="chartJoint">J1</span> 外力矩</h2>
+      <h2><span id="chartJoint">J1</span> <span id="chartSrc" style="font-weight:400;color:var(--dim)">外力矩</span></h2>
       <span class="kv">当前<b id="sNow">—</b></span><span class="kv">峰值<b id="sPeak">—</b></span><span class="kv">噪声 σ<b id="sStd">—</b></span><span class="kv">阈值<b id="sThr">—</b></span>
       <span class="grow"></span>
-      <label><input type="checkbox" id="rawChk"> 显示电流估计与模型</label>
+      <label for="srcSel">信号 <select id="srcSel" style="background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:2px 6px;font-size:12px"></select></label>
+      <label id="rawLab"><input type="checkbox" id="rawChk"> 显示电流估计与模型</label>
     </div>
     <canvas id="chart"></canvas>
   </div>
@@ -224,6 +231,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px}
     <div class="step" data-s="2"><button class="shead"><span class="sn">3</span><span class="t">摩擦测量</span><span class="st"></span></button>
       <div class="sbody">
         <p>关节在当前位置小幅往返，量出库仑摩擦和粘性摩擦。阈值低于摩擦的关节会被自动调高。<b>机器人会动</b>。</p>
+        <p class="note" id="ro3" hidden>当前数据源是只读的，没有开放运动。这一步要等运控控制权和停止链评审通过后才能做。</p>
         <div class="acts"><button class="btn pri" id="swAll">依次测量全部关节</button><button class="btn" id="swOne">只测 J1</button></div>
         <div class="pbar" id="swProg" hidden><i></i></div>
         <canvas id="fricCv"></canvas>
@@ -243,6 +251,7 @@ details summary{cursor:pointer;color:var(--dim);font-size:12px}
     <div class="step" data-s="4"><button class="shead"><span class="sn">5</span><span class="t">导纳试运行</span><span class="st"></span></button>
       <div class="sbody">
         <p>选择参与导纳的关节，先从一个开始。开启后轻推，关节应顺着力让开，松手后停住。<b>机器人会动</b>。</p>
+        <p class="note" id="ro5" hidden>当前数据源是只读的，没有开放导纳。可以先在这里配好参数，等后端开放后再试。</p>
         <div class="dots" id="enDots"></div>
         <div class="acts"><span style="font-size:12px;color:var(--dim)">手感</span><div class="seg" id="feelSeg"><button data-f="0">稳</button><button data-f="1" class="sel">中</button><button data-f="2">灵</button></div></div>
         <div class="acts"><button class="btn pri" id="admBtn">开启导纳</button></div>
@@ -287,6 +296,12 @@ const DEFAULT_ARMS = {
 const BASE = [{M:2.0,B:40,thr:8},{M:2.0,B:40,thr:8},{M:1.5,B:30,thr:6},{M:1.5,B:30,thr:6},{M:0.5,B:10,thr:3},{M:0.3,B:6,thr:2},{M:0.1,B:3,thr:1}];
 const DEFAULT_PARAMS = () => BASE.map(b=>({en:true,M:b.M,B:b.B,K:0,thr:b.thr,vmax:10}));
 const FEEL = [{name:"稳",kB:2,v:5},{name:"中",kB:1,v:10},{name:"灵",kB:.5,v:15}];
+// 每个关节的"观测信号"按优先级自动选：后端外力矩 > 电流估计−模型 > 关节力矩传感器 > 电流估计 > 电流千分比
+const SRC = { ext:{s:"外力矩",name:"外力矩（后端估计）",unit:"N·m"}, res:{s:"残差",name:"电流估计 − 模型",unit:"N·m"}, sen:{s:"传感器",name:"力矩传感器，未扣重力",unit:"N·m"},
+  cur:{s:"电流",name:"电流估计（未扣模型）",unit:"N·m"}, pm:{s:"电流‰",name:"电流千分比，未换算",unit:"‰"}, none:{s:"无信号",name:"无信号",unit:""} };
+const SRC_ORDER = ["ext","res","sen","cur","pm"];
+const defThr=(j,u)=>u==="‰"?20:BASE[j].thr, floorThr=(j,u)=>u==="‰"?3:BASE[j].thr*.15, kickFloor=(j,u)=>u==="‰"?5:BASE[j].thr/4;
+const fin = (arr,j) => (arr && typeof arr[j]==="number" && isFinite(arr[j])) ? arr[j] : NaN;   // 缺失、null、NaN 一律当作没有
 const STEPS = ["信号检查","静态标定","摩擦测量","碰撞检测","导纳试运行","测试记录"];
 const blankRes = () => ({push:new Array(7).fill(false), poses:[], stat:null, fric:new Array(7).fill(null),
   det:{quiet:null, seen:new Array(7).fill(false), peak:new Array(7).fill(0)}, adm:new Array(7).fill(null), feel:1, enInit:false});
@@ -295,7 +310,8 @@ const blankRes = () => ({push:new Array(7).fill(false), poses:[], stat:null, fri
 const clone = o => JSON.parse(JSON.stringify(o));
 const S = { arm:"left", sel:0, arms:clone(DEFAULT_ARMS), caps:{sensor_torque:false,motion:false,admittance:false},
   mode:"off", adm:false, params:{left:DEFAULT_PARAMS(), right:DEFAULT_PARAMS()}, bias:{left:new Array(7).fill(0), right:new Array(7).fill(0)},
-  last:null, buf:null, rec:null, lastRec:null, task:null, showRaw:false, rate:0, step:0, abort:false,
+  last:null, buf:null, rec:null, lastRec:null, task:null, showRaw:false, rate:0, step:0, abort:false, stale:false, enabled:null, label:"",
+  srcSel:{left:new Array(7).fill("auto"), right:new Array(7).fill("auto")}, srcKey:{left:new Array(7).fill(""), right:new Array(7).fill("")},
   res:{left:blankRes(), right:blankRes()} };
 function newBuf(){ const b={t:new Float64Array(BUF),n:0,i:0,ext:[],cur:[],model:[],dq:[]};
   for(let j=0;j<7;j++) for(const k of ["ext","cur","model","dq"]) b[k].push(new Float32Array(BUF)); return b; }
@@ -303,12 +319,20 @@ S.buf = newBuf();
 const $ = id => document.getElementById(id);
 Object.defineProperty(Element.prototype,"H",{set(v){ if(this._h!==v){ this._h=v; this.innerHTML=v; } }}); // 内容没变就不动 DOM
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-const fmt = (x,d=2) => (x==null||!isFinite(x)) ? "—" : x.toFixed(d);
+const fmt = (x,d=2) => (x==null||!isFinite(x)) ? "—" : x.toFixed(d).replace(/^-(0(\.0+)?)$/,"$1");   // 不显示 -0.00
 const jn = j => "J"+(j+1), armCn = () => S.arm==="left"?"左臂":"右臂";
 const R = () => S.res[S.arm], P = () => S.params[S.arm];
 const store = { get(k,d){ try{ const v=localStorage.getItem("adm."+k); return v==null?d:JSON.parse(v);}catch(e){return d;} },
                 set(k,v){ try{ localStorage.setItem("adm."+k,JSON.stringify(v)); }catch(e){} } };
-const save = () => { store.set("res3",S.res); store.set("params",S.params); store.set("bias",S.bias); };
+// 标定结果按数据来源分开保存：真机一套、模拟演示一套，互不覆盖；回放不保存
+let profile="demo";
+const save = () => { if(profile==="replay") return; for(const k of ["res","params","bias","srcKey","srcSel"]) store.set(profile+"."+k,S[k]); };
+function loadProfile(name){ profile=name; const ok=o=>o&&Array.isArray(o.left)&&o.left.length===7&&Array.isArray(o.right)&&o.right.length===7, g=k=>name==="replay"?null:store.get(name+"."+k,null);
+  const p=g("params"), b=g("bias"), k=g("srcKey"), sl=g("srcSel"), r=g("res");
+  S.params=ok(p)?p:{left:DEFAULT_PARAMS(),right:DEFAULT_PARAMS()}; S.bias=ok(b)?b:{left:new Array(7).fill(0),right:new Array(7).fill(0)};
+  S.srcKey=ok(k)?k:{left:new Array(7).fill(""),right:new Array(7).fill("")}; S.srcSel=ok(sl)?sl:{left:new Array(7).fill("auto"),right:new Array(7).fill("auto")};
+  S.res=r&&r.left&&r.right&&r.left.fric&&r.left.det?{left:Object.assign(blankRes(),r.left),right:Object.assign(blankRes(),r.right)}:{left:blankRes(),right:blankRes()};
+  resetMon(); buildParams(); }
 
 /* ===================== 日志与对话框 ===================== */
 function log(msg,cls=""){ const time=new Date().toLocaleTimeString("zh-CN",{hour12:false});
@@ -326,29 +350,59 @@ function send(msg){ if(!link){ log("未连接，命令未发送","w"); return Pr
 function onMessage(m){
   if(m.type==="hello"){ if(m.protocol!==PROTOCOL) log("协议版本不一致：页面 "+PROTOCOL+"，后端 "+m.protocol,"w");
     if(m.arms) S.arms=m.arms; S.caps=Object.assign({sensor_torque:false,motion:false,admittance:false},m.capabilities||{});
+    S.source=m.source||""; if(m.source==="replay"&&profile!=="replay") loadProfile("replay");   // 桥接在回放录好的数据：不动真机那套标定
+    if(m.label) setConn(m.source==="replay"?"sim":connCls,m.label);
+    if(!S.arms[S.arm]){ S.arm=Object.keys(S.arms)[0]; document.querySelectorAll("#armSeg button").forEach(b=>b.classList.toggle("sel",b.dataset.arm===S.arm)); buildRail(); buildParams(); selectJoint(S.sel); }
     if(V.ok) V.rebind(); syncBackend(); renderAll(); }
   else if(m.type==="state") onState(m);
   else if(m.type==="ack"){ const r=pending.get(m.id); if(r){ pending.delete(m.id); r(m); } }
   else if(m.type==="event"){ log(m.msg, m.level==="error"?"e":m.level==="warn"?"w":""); if(m.task_done&&S.task&&S.task.kind==="sweep") S.task.finish(); }
 }
 // 连接后把页面里保存的零偏和参数补发给后端，避免两边不一致
-async function syncBackend(){ for(const arm of Object.keys(S.arms)){ if(S.bias[arm].some(x=>x)) await send({type:"set_bias",arm,bias:S.bias[arm]}); await send({type:"set_params",arm,joints:S.params[arm]}); } }
+const canWrite = () => S.mode!=="off" && S.caps.write!==false;   // 只读后端（capabilities.write=false）不收零偏和参数，页面只在本地保存
+async function syncBackend(){ if(!canWrite()) return; for(const arm of Object.keys(S.arms)){ if(S.bias[arm].some(x=>x)) await send({type:"set_bias",arm,bias:S.bias[arm]}); await send({type:"set_params",arm,joints:S.params[arm]}); } }
 function connectLive(url, quiet){
   disconnect(); let ws, opened=false;
   try{ ws=new WebSocket(url); }catch(e){ log("无法打开连接："+e.message,"e"); return; }
   setConn("bad","连接中…");
-  ws.onopen=()=>{ opened=true; S.mode="live"; store.set("url",url); setConn("ok","真机已连接"); log("已连接 "+url,"k"); $("connPanel").classList.remove("open"); };
+  ws.onopen=()=>{ opened=true; S.mode="live"; loadProfile("live"); store.set("url",url); setConn("ok","真机已连接"); log("已连接 "+url,"k"); $("connPanel").classList.remove("open"); };
   ws.onmessage=ev=>{ try{ onMessage(JSON.parse(ev.data)); }catch(e){ log("收到无法解析的消息","w"); } };
   ws.onclose=()=>{ if(link&&link.ws===ws){ link=null; S.mode="off"; S.adm=false; S.task=null; setConn("bad",opened?"连接已断开":"连接失败");
       log(opened?"连接断开":"连不上 "+url+"。检查地址、桥接是否启动；页面若是 https 打开则无法连 ws 地址",opened?"e":"w"); if(!opened&&quiet) startSim(); renderAll(); } };
   link={ws, send:m=>{ if(ws.readyState===1) ws.send(JSON.stringify(m)); }, close:()=>ws.close()};
 }
-function disconnect(){ if(link){ const l=link; link=null; l.close(); } S.mode="off"; S.adm=false; S.task=null; S.last=null; S.buf=newBuf(); document.body.classList.remove("sim"); setConn("","未连接"); }
-function setConn(cls,text){ $("connChip").className=cls; $("connText").textContent=text; $("admChip").classList.toggle("on",S.adm); }
+function disconnect(){ if(link){ const l=link; link=null; l.close(); } S.mode="off"; S.adm=false; S.task=null; S.last=null; S.enabled=null; S.buf=newBuf(); resetMon(); document.body.classList.remove("sim"); setConn("","未连接"); }
+let connCls="", connLabel="未连接";
+function setConn(cls,text){ connCls=cls; connLabel=text; refreshChip(); }
+function refreshChip(){ const st=S.mode!=="off"&&mon.lastWall>0&&performance.now()-mon.lastWall>1000; S.stale=st; if(st) S.rate=0;
+  $("connChip").className=st?"bad":connCls; $("connText").textContent=connLabel+(st?" · 数据中断":S.enabled===false?" · 未使能":""); $("admChip").classList.toggle("on",S.adm); }
+
+/* ===================== 回放：把录好的 CSV 当作数据源 ===================== */
+// 认两种列名：<left|right>_joint<N>_<字段>（Codex 导出的实机只读样本），时间用 elapsed_s 或 source_stamp_ns
+function parseCsv(text){ const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/).filter(l=>l.trim()); if(lines.length<3) return null;
+  const h=lines[0].split(",").map(x=>x.trim()), cols={}; h.forEach((n,i)=>{ const m=/^(left|right)_joint([1-7])_(.+)$/.exec(n); if(m){ const A=cols[m[1]]=cols[m[1]]||{}; (A[m[3]]=A[m[3]]||new Array(7).fill(null))[+m[2]-1]=i; } });
+  const ti=h.indexOf("elapsed_s"), ns=h.indexOf("source_stamp_ns"), arms=Object.keys(cols).filter(a=>cols[a].position_rad); if(!arms.length||(ti<0&&ns<0)) return null;
+  const frames=[]; let ns0=null;
+  for(const line of lines.slice(1)){ const c=line.split(","), val=i=>{ if(i==null) return null; const x=c[i]; if(x==null||x.trim()==="") return null; const v=+x; return isFinite(v)?v:null; };
+    let t=ti>=0?val(ti):null; if(t==null&&ns>=0){ const v=val(ns); if(v!=null){ if(ns0==null) ns0=v; t=(v-ns0)/1e9; } } if(t==null) continue;
+    const f={t,arms:{}}; for(const a of arms){ const C=cols[a], get=k=>C[k]?C[k].map(val):null, mnm=get("torque_0x3B69_mnm");
+      f.arms[a]={q:get("position_rad").map(x=>x==null?0:x), dq:(get("velocity_rad_s")||new Array(7).fill(0)).map(x=>x==null?0:x), cur_permille:get("current_permille_reported"),
+        tau_cur:get("torque_0x6077_nm"), tau_model:null, tau_sensor:get("torque_0x3B69_nominal_nm")||(mnm?mnm.map(x=>x==null?null:x/1000):null), admittance:false}; }
+    frames.push(f); }
+  if(frames.length<2) return null; frames.sort((a,b)=>a.t-b.t); const t0=frames[0].t; frames.forEach(f=>f.t-=t0);
+  return {frames,arms,dur:frames[frames.length-1].t,step:frames[frames.length-1].t/(frames.length-1)}; }
+function startReplay(text,name){ const d=parseCsv(text); if(!d){ log("读不懂这个 CSV：需要 elapsed_s 或 source_stamp_ns 一列，以及 left_joint1_position_rad 这样的列名","e"); return; }
+  disconnect(); S.mode="replay"; loadProfile("replay"); let idx=0, base=0, timer=null; const w0=performance.now();
+  link={ send(m){ setTimeout(()=>onMessage({type:"ack",id:m.id,ok:m.type==="stop",msg:m.type==="stop"?"":"回放数据不接受命令"}),5); }, close(){ clearInterval(timer); } };
+  const arms={}; for(const a of d.arms) arms[a]=clone(DEFAULT_ARMS[a]); setConn("sim","回放 "+name);
+  onMessage({type:"hello",protocol:PROTOCOL,rate_hz:Math.round(1/d.step),arms,capabilities:{sensor_torque:true,motion:false,admittance:false,write:false}});
+  timer=setInterval(()=>{ const el=(performance.now()-w0)/1000; let n=0;
+    while(base+d.frames[idx].t<=el&&n++<50){ const f=d.frames[idx]; onMessage({type:"state",t:base+f.t,arms:f.arms}); if(++idx>=d.frames.length){ idx=0; base+=d.dur+d.step; } } },10);
+  log("回放 "+name+"："+d.frames.length+" 帧，"+d.dur.toFixed(1)+" 秒，循环播放。这是录好的数据，不是实时信号","w"); renderAll(); }
 
 /* ===================== 模拟器（与真机后端说同一种协议） ===================== */
 function startSim(){
-  disconnect(); S.mode="sim";
+  disconnect(); S.mode="sim"; loadProfile("demo");
   const G=[38,52,14,24,5,3.5,0.6], Fc=[4,4,3,3,1.2,0.8,0.3], Fv=[9,9,6,6,2,1.2,0.4], noise=[.5,.5,.4,.4,.18,.12,.05];
   const mk=sgn=>({q:[0.2*sgn,0.6,0.1,-1.2,0,0.5,0].map(Number), dq:new Array(7).fill(0), q0:null,
     off:[1.8,-2.4,1.1,-0.9,0.5,-0.3,0.12].map(x=>x*sgn), push:new Array(7).fill(0), pushT:new Array(7).fill(0),
@@ -397,31 +451,46 @@ function startSim(){
 
 
 /* ===================== 状态处理与在线监测 ===================== */
-const mon = { ema:new Array(7).fill(0), vr:new Array(7).fill(1), n:0, over:new Array(7).fill(false), still:false, tPrev:0, cnt:0, tRate:0,
-              drift:new Array(7).fill(0), admQ0:null, admT:0 };
+const mon = { ema:new Array(7).fill(0), vr:new Array(7).fill(1), n:0, over:new Array(7).fill(false), still:false, tPrev:0, cnt:0, tRate:0, lastWall:0, dirty:false,
+              src:new Array(7).fill("none"), avail:Array.from({length:7},()=>[]), senBad:new Array(7).fill(false), zeroRun:new Array(7).fill(0),
+              drift:new Array(7).fill(0), admQ0:null };
+function resetMon(){ mon.ema.fill(0); mon.vr.fill(1); mon.n=0; mon.over.fill(false); mon.src.fill("none"); mon.senBad.fill(false); mon.zeroRun.fill(0); mon.lastWall=0; mon.avail.forEach(a=>a.length=0); }
+// 某个关节、某种信号的原始值（未扣零偏）。拿不到就是 NaN，后面所有计算都会跳过它
+function rawOf(a,j,k){ if(k==="ext") return fin(a.tau_ext,j); if(k==="res") return fin(a.tau_cur,j)-fin(a.tau_model,j); if(k==="sen") return mon.senBad[j]?NaN:fin(a.tau_sensor,j);
+  if(k==="cur") return fin(a.tau_cur,j); if(k==="pm") return fin(a.cur_permille,j); return NaN; }
+const unitOf = j => SRC[mon.src[j]].unit;
 function onState(m){
-  const a=m.arms&&m.arms[S.arm]; if(!a) return; S.last=m;
-  if(S.adm!==!!a.admittance){ S.adm=!!a.admittance; if(S.adm){ mon.admQ0=a.q.slice(); mon.drift.fill(0); } setConn($("connChip").className,$("connText").textContent); renderStep(); }
-  mon.cnt++; const now=performance.now(); if(now-mon.tRate>1000){ S.rate=mon.cnt*1000/(now-mon.tRate); mon.cnt=0; mon.tRate=now; }
+  const a=m.arms&&m.arms[S.arm]; if(!a||!a.q||!a.dq) return; S.last=m; mon.lastWall=performance.now(); S.enabled=typeof m.enabled==="boolean"?m.enabled:null;
+  if(S.adm!==!!a.admittance){ S.adm=!!a.admittance; if(S.adm){ mon.admQ0=a.q.slice(); mon.drift.fill(0); } refreshChip(); renderStep(); }
+  mon.cnt++; const now=mon.lastWall; if(now-mon.tRate>1000){ S.rate=mon.cnt*1000/(now-mon.tRate); mon.cnt=0; mon.tRate=now; }
   const dt=Math.min(.1,Math.max(.001,m.t-mon.tPrev)); mon.tPrev=m.t;
-  const b=S.buf, i=b.i, bias=S.bias[S.arm], par=P(), r=R(), ext=[]; b.t[i]=m.t; let vmax=0;
-  for(let j=0;j<7;j++){ const e=(a.tau_ext?a.tau_ext[j]:a.tau_cur[j]-a.tau_model[j])-bias[j]; ext.push(e);
-    b.ext[j][i]=e; b.cur[j][i]=a.tau_cur[j]; b.model[j][i]=a.tau_model[j]; b.dq[j][i]=a.dq[j]; vmax=Math.max(vmax,Math.abs(a.dq[j])); }
+  const b=S.buf, i=b.i, bias=S.bias[S.arm], par=P(), r=R(), ext=[], sel=S.srcSel[S.arm], key=S.srcKey[S.arm]; b.t[i]=m.t; let vmax=0;
+  for(let j=0;j<7;j++){
+    // 力矩传感器连续 100 帧恰好为 0：按无效处理（原始 0 仍保留在详情里供排查）
+    const sv=fin(a.tau_sensor,j); if(sv===0){ if(++mon.zeroRun[j]>=100) mon.senBad[j]=true; } else if(isFinite(sv)){ mon.zeroRun[j]=0; mon.senBad[j]=false; }
+    const av=SRC_ORDER.filter(k=>isFinite(rawOf(a,j,k))), k=av.includes(sel[j])?sel[j]:(av[0]||"none"); mon.avail[j]=av;
+    if(k!==mon.src[j]){ mon.src[j]=k; mon.n=0;
+      // 信号来源变了，旧的零偏和阈值不再适用
+      if(k!=="none"&&k!==key[j]){ if(key[j]){ bias[j]=0; r.stat=null; r.poses=[]; } par[j].thr=defThr(j,SRC[k].unit); key[j]=k; mon.dirty=true; } }
+    const e=rawOf(a,j,k)-((k==="ext"&&S.caps.tau_ext_zeroed)?0:bias[j]); ext.push(e);   // 后端已扣过零偏的外力矩不再扣第二次
+    b.ext[j][i]=e; b.cur[j][i]=fin(a.tau_cur,j); b.model[j][i]=fin(a.tau_model,j); b.dq[j][i]=fin(a.dq,j); vmax=Math.max(vmax,Math.abs(fin(a.dq,j))||0); }
   b.i=(i+1)%BUF; b.n=Math.min(b.n+1,BUF); a._ext=ext; mon.still=vmax<0.5*D2R;
   // 慢速均值与方差：用来在标定前识别"有人推了一下"
   const al=dt/2; mon.n++;
-  for(let j=0;j<7;j++){ const d=ext[j]-mon.ema[j], sd=Math.sqrt(mon.vr[j]), kick=Math.abs(d)>Math.max(BASE[j].thr/4,6*sd);
+  for(let j=0;j<7;j++){ const e=ext[j]; if(!isFinite(e)){ mon.over[j]=false; continue; }
+    const d=e-mon.ema[j], sd=Math.sqrt(mon.vr[j]), kick=Math.abs(d)>Math.max(kickFloor(j,unitOf(j)),6*sd);
     if(mon.n<150||(!kick&&mon.still)){ mon.ema[j]+=al*d; mon.vr[j]+=al*(d*d-mon.vr[j]); }
     else if(S.step===0&&mon.still&&!r.push[j]&&!S.task&&!S.adm){ r.push[j]=true; log(armCn()+" "+jn(j)+" 对推力有响应","k"); }
     // 阈值事件（带回差）
-    const was=mon.over[j], th=par[j].thr, is=was?Math.abs(ext[j])>0.7*th:Math.abs(ext[j])>th; mon.over[j]=is;
-    if(is&&!was) onOver(j); if(is) onPeak(j,Math.abs(ext[j]));
+    const was=mon.over[j], th=par[j].thr, is=was?Math.abs(e)>0.7*th:Math.abs(e)>th; mon.over[j]=is;
+    if(is&&!was) onOver(j); if(is) onPeak(j,Math.abs(e));
     // 导纳漂移看门狗：没有超过阈值的外力，却持续远离起点
     if(S.adm&&par[j].en&&mon.admQ0){ const off=Math.abs(a.q[j]-mon.admQ0[j]), mv=Math.abs(a.dq[j])>0.5*D2R, away=(a.q[j]-mon.admQ0[j])*a.dq[j]>0;
       const A=r.adm[j]||(r.adm[j]={pushes:0,maxDeg:0,drift:false}); A.maxDeg=Math.max(A.maxDeg,off*R2D);
       mon.drift[j]=(mv&&away&&!is)?mon.drift[j]+dt:0;
       if(mon.drift[j]>1.5){ mon.drift[j]=0; A.drift=true; log(jn(j)+" 没有受力却在持续运动，已自动停止。请重做静态标定和摩擦测量，或调高阈值","e"); send({type:"stop"}); save(); } } }
-  if(S.rec) S.rec.rows.push([m.t.toFixed(3),...a.q,...a.dq,...a.tau_cur,...a.tau_model,...ext].map(x=>typeof x==="number"?+x.toFixed(5):x).join(","));
+  if(S.rec){ const cell=x=>isFinite(x)?+x.toFixed(5):"", seven=f=>[0,1,2,3,4,5,6].map(f);
+    S.rec.rows.push([m.t.toFixed(3),...seven(j=>cell(fin(a.q,j))),...seven(j=>cell(fin(a.dq,j))),...seven(j=>cell(fin(a.tau_cur,j))),...seven(j=>cell(fin(a.tau_model,j))),...seven(j=>cell(fin(a.cur_permille,j))),...seven(j=>cell(fin(a.tau_sensor,j))),...ext.map(cell)].join(",")); }
   if(S.task) S.task.onSample(m.t,a,ext);
 }
 function onOver(j){ const r=R(); if(S.adm&&P()[j].en){ (r.adm[j]||(r.adm[j]={pushes:0,maxDeg:0,drift:false})).pushes++; }
@@ -431,27 +500,36 @@ function onPeak(j,v){ const r=R(); if(det.phase==="quiet") det.qpeak[j]=Math.max
 /* ===================== 关节栏 ===================== */
 function buildRail(){ const box=$("jrows"); box.innerHTML="";
   for(let j=0;j<7;j++){ const b=document.createElement("button"); b.className="jrow"+(j===S.sel?" sel":""); b.id="jr"+j;
-    b.innerHTML=`<span class="top" style="grid-column:1/-1"><b>${jn(j)}</b><span class="v num" id="jv${j}">—</span></span><span class="bar"><i id="jb${j}"></i></span>`;
+    b.innerHTML=`<span class="top" style="grid-column:1/-1"><b>${jn(j)}</b><em id="jt${j}"></em><span class="v num" id="jv${j}">—</span></span><span class="bar"><i id="jb${j}"></i></span>`;
     b.onclick=()=>selectJoint(j); box.appendChild(b); }
   $("armName").textContent=armCn(); }
-function selectJoint(j){ S.sel=j; for(let k=0;k<7;k++) $("jr"+k).classList.toggle("sel",k===j); $("chartJoint").textContent=jn(j); $("pushJ").textContent=jn(j); $("swOne").textContent="只测 "+jn(j); }
+function selectJoint(j){ S.sel=j; for(let k=0;k<7;k++) $("jr"+k).classList.toggle("sel",k===j); $("chartJoint").textContent=jn(j); $("pushJ").textContent=jn(j); $("swOne").textContent="只测 "+jn(j); srcOptKey=""; }
 function renderRail(){ const a=S.last&&S.last.arms[S.arm]; if(!a||!a._ext) return; const par=P();
-  for(let j=0;j<7;j++){ const e=a._ext[j], thr=par[j].thr||1, f=Math.max(-1,Math.min(1,e/(2*thr))); $("jv"+j).textContent=fmt(e);
-    $("jr"+j).classList.toggle("over",Math.abs(e)>thr); const i=$("jb"+j); i.style.left=(f<0?50+f*50:50)+"%"; i.style.width=Math.abs(f)*50+"%"; }
-  const j=S.sel; $("dQ").textContent=fmt(a.q[j]*R2D,1); $("dV").textContent=fmt(a.dq[j]*R2D,1); $("dC").textContent=fmt(a.tau_cur[j]); $("dM").textContent=fmt(a.tau_model[j]); }
+  for(let j=0;j<7;j++){ const e=S.stale?NaN:a._ext[j], ok=isFinite(e), u=unitOf(j), thr=par[j].thr||1, f=ok?Math.max(-1,Math.min(1,e/(2*thr))):0;
+    $("jt"+j).textContent=SRC[mon.src[j]].s; $("jv"+j).H=ok?fmt(e,u==="‰"?1:2)+(u==="‰"?"<small>‰</small>":""):"—";
+    $("jr"+j).classList.toggle("over",ok&&Math.abs(e)>thr); const i=$("jb"+j); i.style.left=(f<0?50+f*50:50)+"%"; i.style.width=Math.abs(f)*50+"%"; }
+  const j=S.sel, tc=fin(a.tau_cur,j), tm=fin(a.tau_model,j); $("dQ").textContent=fmt(fin(a.q,j)*R2D,1); $("dV").textContent=fmt(fin(a.dq,j)*R2D,1);
+  if(isFinite(tc)||!isFinite(fin(a.cur_permille,j))){ $("dCl").textContent="电流估计 N·m"; $("dC").textContent=fmt(tc); } else { $("dCl").textContent="电流 ‰（未换算）"; $("dC").textContent=fmt(fin(a.cur_permille,j),0); }
+  if(isFinite(tm)||!a.tau_sensor){ $("dMl").textContent="模型 N·m"; $("dM").textContent=fmt(tm); } else { $("dMl").textContent="力矩传感器 N·m"+(mon.senBad[j]?"（无效）":""); $("dM").textContent=fmt(fin(a.tau_sensor,j)); } }
+let srcOptKey="";
+function renderSrc(){ const j=S.sel, av=mon.avail[j], k=av.join(",")+"|"+S.srcSel[S.arm][j]+"|"+mon.src[j]; $("chartSrc").textContent=SRC[mon.src[j]].name+(unitOf(j)?" · "+unitOf(j):"");
+  $("rawChk").disabled=mon.src[j]!=="res"; $("rawLab").style.display=mon.src[j]==="res"?"":"none"; if(mon.src[j]!=="res"&&S.showRaw){ S.showRaw=false; $("rawChk").checked=false; }
+  if(k===srcOptKey) return; srcOptKey=k; const sel=$("srcSel"); sel.innerHTML=`<option value="auto">自动（${SRC[av[0]||"none"].s}）</option>`+av.map(x=>`<option value="${x}">${SRC[x].s}</option>`).join(""); sel.value=av.includes(S.srcSel[S.arm][j])?S.srcSel[S.arm][j]:"auto"; }
 
 /* ===================== 曲线 ===================== */
 function drawChart(){
   const cv=$("chart"), dpr=window.devicePixelRatio||1, W=cv.clientWidth, H=cv.clientHeight; if(!W||!H) return;
   if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){ cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); }
   const g=cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,H);
-  const b=S.buf, j=S.sel, pl=40, pr=54, pt=6, pb=18, thr=P()[j].thr; $("sThr").textContent="±"+fmt(thr,1);
+  const b=S.buf, j=S.sel, pl=40, pr=54, pt=6, pb=18, thr=P()[j].thr, un=unitOf(j); $("sThr").textContent="±"+fmt(thr,1)+(un==="‰"?" ‰":"");
   g.font="11px "+css("--mono"); g.fillStyle=css("--faint");
   if(!b.n){ g.textAlign="center"; g.fillText("等待数据…",W/2,H/2); return; }
   const last=(b.i-1+BUF)%BUF, t1=b.t[last], t0=t1-WIN; let cnt=0; while(cnt<b.n&&b.t[(last-cnt+BUF)%BUF]>=t0) cnt++;
   const keys=S.showRaw?["ext","cur","model"]:["ext"]; let lo=-thr*1.3, hi=thr*1.3, sum=0, sum2=0, peak=0;
+  let nOk=0;
   for(let k=0;k<cnt;k++){ const i=(last-k+BUF)%BUF; for(const key of keys){ const v=b[key][j][i]; if(v<lo)lo=v; if(v>hi)hi=v; }
-    const e=b.ext[j][i]; sum+=e; sum2+=e*e; if(Math.abs(e)>peak) peak=Math.abs(e); }
+    const e=b.ext[j][i]; if(e===e){ nOk++; sum+=e; sum2+=e*e; if(Math.abs(e)>peak) peak=Math.abs(e); } }
+  if(!nOk){ g.textAlign="center"; g.fillText(S.mode==="off"?"未连接":"这个关节没有可用的信号",W/2,H/2); $("sNow").textContent=$("sPeak").textContent=$("sStd").textContent="—"; return; }
   const pad=(hi-lo)*.08; lo-=pad; hi+=pad; const X=t=>pl+(t-t0)/WIN*(W-pl-pr), Y=v=>pt+(hi-v)/(hi-lo)*(H-pt-pb);
   const st=niceStep((hi-lo)/4); g.strokeStyle=css("--line"); g.lineWidth=1; g.textAlign="right"; g.textBaseline="middle";
   for(let v=Math.ceil(lo/st)*st; v<=hi; v+=st){ const y=Math.round(Y(v))+.5; g.globalAlpha=Math.abs(v)<1e-9?1:.5; g.beginPath(); g.moveTo(pl,y); g.lineTo(W-pr,y); g.stroke(); g.globalAlpha=1; g.fillText(v.toFixed(st<1?1:0),pl-8,y); }
@@ -459,20 +537,21 @@ function drawChart(){
   g.fillStyle="rgba(77,181,255,.06)"; g.fillRect(pl,Y(thr),W-pl-pr,Y(-thr)-Y(thr));
   g.setLineDash([3,4]); g.strokeStyle=css("--faint"); for(const v of [thr,-thr]){ g.beginPath(); g.moveTo(pl,Y(v)); g.lineTo(W-pr,Y(v)); g.stroke(); } g.setLineDash([]);
   const stride=Math.max(1,Math.floor(cnt/(W*1.5))), cols={ext:css("--accent"),cur:"#b79cff",model:css("--warn")};
-  for(const key of keys.slice().reverse()){ g.beginPath(); let first=true, x0=0, x1=0;
-    for(let k=cnt-1;k>=0;k-=stride){ const i=(last-k+BUF)%BUF, x=X(b.t[i]), y=Y(b[key][j][i]); if(first){ g.moveTo(x,y); x0=x; first=false; } else g.lineTo(x,y); x1=x; }
+  for(const key of keys.slice().reverse()){ g.beginPath(); let first=true, x0=0, x1=0, gap=false;
+    for(let k=cnt-1;k>=0;k-=stride){ const i=(last-k+BUF)%BUF, v=b[key][j][i]; if(v!==v){ if(!first) gap=true; first=true; continue; } const x=X(b.t[i]), y=Y(v); if(first){ g.moveTo(x,y); if(!gap&&!x0) x0=x; first=false; } else g.lineTo(x,y); x1=x; }
     g.strokeStyle=cols[key]; g.lineWidth=key==="ext"?1.8:1; g.globalAlpha=key==="ext"?1:.75; g.stroke(); g.globalAlpha=1;
-    if(key==="ext"&&!S.showRaw){ g.lineTo(x1,Y(0)); g.lineTo(x0,Y(0)); g.closePath(); const gr=g.createLinearGradient(0,pt,0,H-pb); gr.addColorStop(0,"rgba(77,181,255,.22)"); gr.addColorStop(.5,"rgba(77,181,255,.03)"); gr.addColorStop(1,"rgba(77,181,255,.22)"); g.fillStyle=gr; g.fill(); } }
-  const eN=b.ext[j][last], over=Math.abs(eN)>thr, xe=X(t1), ye=Y(eN); g.fillStyle=over?css("--bad"):css("--accent"); g.beginPath(); g.arc(xe,ye,3.5,0,7); g.fill();
-  g.textAlign="left"; g.textBaseline="middle"; g.font="500 12px "+css("--mono"); g.fillText(eN.toFixed(2),xe+8,ye);
+    if(key==="ext"&&!S.showRaw&&!gap&&nOk===cnt){ g.lineTo(x1,Y(0)); g.lineTo(x0,Y(0)); g.closePath(); const gr=g.createLinearGradient(0,pt,0,H-pb); gr.addColorStop(0,"rgba(77,181,255,.22)"); gr.addColorStop(.5,"rgba(77,181,255,.03)"); gr.addColorStop(1,"rgba(77,181,255,.22)"); g.fillStyle=gr; g.fill(); } }
+  g.fillStyle=css("--faint"); g.textAlign="left"; g.textBaseline="top"; g.fillText(un,pl+4,pt+2);
+  const eN=b.ext[j][last], over=Math.abs(eN)>thr, xe=X(t1), ye=Y(eN);
+  if(eN===eN){ g.fillStyle=over?css("--bad"):css("--accent"); g.beginPath(); g.arc(xe,ye,3.5,0,7); g.fill(); g.textAlign="left"; g.textBaseline="middle"; g.font="500 12px "+css("--mono"); g.fillText(eN.toFixed(un==="‰"?1:2),xe+8,ye); }
   if(S.showRaw){ g.font="11px "+css("--mono"); g.fillStyle="#b79cff"; g.fillText("电流",xe+8,Y(b.cur[j][last])-9); g.fillStyle=css("--warn"); g.fillText("模型",xe+8,Y(b.model[j][last])+9); }
-  const mean=sum/cnt; $("sNow").textContent=fmt(eN); $("sPeak").textContent=fmt(peak); $("sStd").textContent=fmt(Math.sqrt(Math.max(0,sum2/cnt-mean*mean)));
+  const mean=sum/nOk; $("sNow").textContent=fmt(eN); $("sPeak").textContent=fmt(peak); $("sStd").textContent=fmt(Math.sqrt(Math.max(0,sum2/nOk-mean*mean)));
 }
 function niceStep(x){ const p=Math.pow(10,Math.floor(Math.log10(x))), f=x/p; return (f<1.5?1:f<3.5?2:f<7.5?5:10)*p; }
 
 /* ===================== 向导：通用 ===================== */
 function stepState(s){ const r=R();
-  if(s===0){ const c=checks(); return !c?["",""]:c.bad?["warn","有问题"]:c.ok?["done","正常"]:["",""]; }
+  if(s===0){ const c=checks(); return !c?["",""]:c.bad?["warn","有问题"]:c.enabled===false?["warn","未使能"]:c.senBad.length?["warn","需留意"]:c.ok?["done","正常"]:["",""]; }
   if(s===1) return !r.stat?["",""]:r.stat.spreadWarn?["warn","模型偏差大"]:["done","已标定 "+r.poses.length+" 个姿态"];
   if(s===2){ const n=r.fric.filter(Boolean).length; return !n?["",""]:[n===7?"done":"", n+"/7 已测"]; }
   if(s===3){ const d=r.det, n=d.seen.filter(Boolean).length; return d.quiet===false?["warn","有误报"]:d.quiet&&n===7?["done","全部检出"]:d.quiet?["",n+"/7 已检出"]:["",""]; }
@@ -484,45 +563,56 @@ function renderStepper(){ let done=0;
 function goStep(s){ if(S.task) return log("当前测试还在进行，先等它结束或按停止","w"); if(det.phase) endDetect(); S.step=Math.max(0,Math.min(5,s)); store.set("step",S.step); renderAll(); }
 function renderAll(){ renderStepper(); renderStep(); }
 function renderStep(){ [render0,render1,render2,render3,render4,render5][S.step](); const live=S.mode!=="off", busy=!!S.task;
+  $("ro3").hidden=!(live&&!S.caps.motion); $("ro5").hidden=!(live&&!S.caps.admittance);
   $("stRun").disabled=!live||busy; $("swAll").disabled=$("swOne").disabled=!live||busy||!S.caps.motion||S.adm; $("dtRun").disabled=!live||busy||S.adm; $("admBtn").disabled=!live||busy||!S.caps.admittance; }
 
 /* ===================== 第 1 步：信号检查 ===================== */
+const ranges = js => { const out=[]; for(let i=0;i<js.length;i++){ let k=i; while(k+1<js.length&&js[k+1]===js[k]+1) k++; out.push(k-i>=2?jn(js[i])+"–"+jn(js[k]):js.slice(i,k+1).map(jn).join(" ")); i=k; } return out.join(" "); };
 function checks(){ const m=S.last, a=m&&m.arms[S.arm]; if(!a||!a._ext) return null;
   // 用慢速均值比较（不含零偏），这样有人推一下或关节在动时不会误判
-  const off=[], ready=mon.n>=150; if(ready) for(let j=0;j<7;j++){ const d=Math.abs(mon.ema[j]+S.bias[S.arm][j]); if(d>Math.max(.25*Math.abs(a.tau_model[j]),BASE[j].thr*.6)) off.push(jn(j)+" 差 "+d.toFixed(1)); }
-  const sens=a.tau_sensor?a.tau_sensor.filter(x=>x!=null).length:0;
-  const c={stream:S.rate>10, still:mon.still, off, sens, ready}; c.bad=!c.stream||off.length>0; c.ok=c.stream&&ready&&!off.length; return c; }
+  const off=[], ready=mon.n>=150, grp={}, senBad=[]; let senOk=0;
+  for(let j=0;j<7;j++){ const k=mon.src[j]; (grp[k]=grp[k]||[]).push(j); if(mon.senBad[j]) senBad.push(j); else if(isFinite(fin(a.tau_sensor,j))) senOk++;
+    if(ready&&k==="res"){ const d=Math.abs(mon.ema[j]+S.bias[S.arm][j]); if(d>Math.max(.25*Math.abs(a.tau_model[j]),BASE[j].thr*.6)) off.push(jn(j)+" 差 "+d.toFixed(1)); } }
+  const c={stream:S.rate>10&&!S.stale, still:mon.still, off, ready, grp, senOk, senBad, enabled:S.enabled, hasModel:!!(grp.res||grp.ext)};
+  c.bad=!c.stream||off.length>0||!!grp.none; c.ok=c.stream&&ready&&!c.bad; return c; }
 function render0(){ const c=checks(), ul=$("c1"), li=(cls,t,d)=>`<li class="${cls}"><div>${t} <span>${d}</span></div></li>`;
-  if(!c){ ul.H=li("","等待数据","连接机器人或打开模拟演示"); }
-  else ul.H=li(c.stream?"ok":"no","数据流",c.stream?Math.round(S.rate)+" Hz":"太慢或已中断")+
+  if(!c){ ul.H=li("","等待数据","连接机器人、打开模拟演示或回放一段 CSV"); }
+  else ul.H=li(c.stream?"ok":"no","数据流",c.stream?Math.round(S.rate)+" Hz":S.stale?"已中断，超过 1 秒没有新数据":"太慢")+
+    (c.enabled==null?"":li(c.enabled?"ok":"wa","驱动使能",c.enabled?"已使能":"未使能。电机不出力，电流读数接近 0，和电流有关的结果没有意义"))+
     li(c.still?"ok":"wa","手臂静止",c.still?"是":"关节在动，等它停稳")+
-    li(!c.ready?"":c.off.length?"no":"ok","电流估计与模型吻合",!c.ready?"评估中…":c.off.length?c.off.join("，")+" N·m。先查这些轴的电流系数和方向":"7 个关节都在容差内")+
-    li(c.sens?"ok":"","关节力矩传感器",c.sens?c.sens+" 个关节可用":"后端未提供，只用电流估计");
+    li(c.grp.none?"no":"ok","观测信号",SRC_ORDER.concat("none").filter(k=>c.grp[k]).map(k=>ranges(c.grp[k])+" 用"+SRC[k].s).join("；")+(c.grp.pm?"。千分比还没有换算成力矩，只能看变化":""))+
+    (c.grp.res?li(!c.ready?"":c.off.length?"no":"ok","电流估计与模型吻合",!c.ready?"评估中…":c.off.length?c.off.join("，")+" N·m。先查这些轴的电流系数和方向":ranges(c.grp.res)+" 都在容差内")
+              :li("","模型力矩",c.hasModel?"由后端直接给出外力矩":"后端没有提供，无法扣重力。只能在固定姿态下用零偏顶替"))+
+    li(c.senBad.length?"wa":c.senOk?"ok":"","关节力矩传感器",(c.senOk?c.senOk+" 个关节有读数":"后端未提供")+(c.senBad.length?"；"+ranges(c.senBad)+" 恒为 0，按无效处理":""));
   const r=R(); $("pushDots").H=r.push.map((p,j)=>`<b class="${p?"on":""}">${jn(j)}</b>`).join(""); }
 
 /* ===================== 第 2 步：静态标定 ===================== */
 function runStatic(){ if(S.task) return; const dur=5, acc=Array.from({length:7},()=>({n:0,s:0,s2:0,lo:Infinity,hi:-Infinity})); let t0=null, moving=false;
   $("stProg").hidden=false; log("静态标定开始，保持手臂静止且不接触");
   S.task={kind:"static",onSample(t,a,ext){ if(t0==null) t0=t;
-    for(let j=0;j<7;j++){ const v=ext[j]+S.bias[S.arm][j], c=acc[j]; c.n++; c.s+=v; c.s2+=v*v; if(v<c.lo)c.lo=v; if(v>c.hi)c.hi=v; if(Math.abs(a.dq[j])>0.5*D2R) moving=true; }
+    for(let j=0;j<7;j++){ if(Math.abs(a.dq[j])>0.5*D2R) moving=true; const v=ext[j]+((mon.src[j]==="ext"&&S.caps.tau_ext_zeroed)?0:S.bias[S.arm][j]), c=acc[j]; if(!isFinite(v)) continue;
+      c.n++; c.s+=v; c.s2+=v*v; if(v<c.lo)c.lo=v; if(v>c.hi)c.hi=v; }
     $("stProg").firstElementChild.style.width=Math.min(100,(t-t0)/dur*100)+"%"; $("stTxt").textContent=Math.max(0,dur-(t-t0)).toFixed(1)+" s";
     if(t-t0<dur) return; S.task=null; $("stProg").hidden=true; $("stTxt").textContent="";
     if(moving){ log("标定作废：采样期间关节在动。等手臂停稳后重做","e"); return renderAll(); }
-    const r=R(), rows=acc.map(c=>{ const mean=c.s/c.n; return {mean,sd:Math.sqrt(Math.max(0,c.s2/c.n-mean*mean)),pp:c.hi-c.lo}; });
-    r.poses.push({q:a.q.map(x=>+x.toFixed(3)),mean:rows.map(x=>+x.mean.toFixed(3))}); if(r.poses.length>6) r.poses.shift();
-    const spread=rows.map((_,j)=>{ const ms=r.poses.map(p=>p.mean[j]); return Math.max(...ms)-Math.min(...ms); });
-    r.stat={rows:rows.map(x=>({mean:+x.mean.toFixed(3),sd:+x.sd.toFixed(3),pp:+x.pp.toFixed(3)})),spread,spreadWarn:r.poses.length>1&&spread.some((s,j)=>s>BASE[j].thr*.5)};
-    S.bias[S.arm]=rows.map(x=>x.mean); autoThr(); send({type:"set_bias",arm:S.arm,bias:S.bias[S.arm]}).then(k=>{ if(!k.ok) log("零偏只在页面内生效，后端未接受："+k.msg,"w"); });
-    mon.n=0; log("静态标定完成，零偏和阈值已更新","k"); save(); renderAll(); } }; renderStep(); }
+    const r=R(), rows=acc.map(c=>{ if(c.n<20) return null; const mean=c.s/c.n; return {mean:+mean.toFixed(4),sd:+Math.sqrt(Math.max(0,c.s2/c.n-mean*mean)).toFixed(4),pp:+(c.hi-c.lo).toFixed(4)}; });
+    if(!rows.some(Boolean)){ log("标定作废：没有任何关节有可用信号","e"); return renderAll(); }
+    r.poses.push({q:a.q.map(x=>+x.toFixed(3)),mean:rows.map(x=>x?x.mean:null)}); if(r.poses.length>6) r.poses.shift();
+    const spread=rows.map((_,j)=>{ const ms=r.poses.map(p=>p.mean[j]).filter(x=>x!=null); return ms.length>1?Math.max(...ms)-Math.min(...ms):0; });
+    r.stat={rows,spread,src:mon.src.slice(),spreadWarn:r.poses.length>1&&spread.some((s,j)=>s>defThr(j,unitOf(j))*.5)};
+    S.bias[S.arm]=rows.map((x,j)=>x&&!(mon.src[j]==="ext"&&S.caps.tau_ext_zeroed)?x.mean:0); autoThr();
+    if(canWrite()) send({type:"set_bias",arm:S.arm,bias:S.bias[S.arm]}).then(k=>{ if(!k.ok) log("零偏只在页面内生效，后端未接受："+k.msg,"w"); });
+    mon.n=0; log("静态标定完成，零偏和阈值已更新"+(canWrite()?"":"（后端只读，只保存在页面里）"),"k"); save(); renderAll(); } }; renderStep(); }
 // 阈值 = max(6σ, 1.2×峰峰值, 1.3×库仑摩擦, 下限)，向上取到 0.1
 function autoThr(){ const r=R(), par=P(); for(let j=0;j<7;j++){ const s=r.stat&&r.stat.rows[j], f=r.fric[j];
-    const v=Math.max(BASE[j].thr*.15, s?6*s.sd:0, s?1.2*s.pp:0, f?1.3*f.Fc:0, r.det.minThr?r.det.minThr[j]||0:0); if(s||f) par[j].thr=Math.ceil(v*10)/10; }
-  buildParams(); if(S.mode!=="off") send({type:"set_params",arm:S.arm,joints:par}); }
+    const v=Math.max(floorThr(j,unitOf(j)), s?6*s.sd:0, s?1.2*s.pp:0, f?1.3*f.Fc:0, r.det.minThr?r.det.minThr[j]||0:0); if(s||f) par[j].thr=Math.ceil(v*10)/10; }
+  buildParams(); if(canWrite()) send({type:"set_params",arm:S.arm,joints:par}); }
 function render1(){ const r=R(), o=$("stOut"); $("stRun").textContent=r.stat?"换个姿态再标定一次":"开始标定";
-  if(!r.stat){ o.H=""; return; } const par=P();
-  o.H=`<table class="tbl"><thead><tr><th></th><th>零偏</th><th>噪声 σ</th><th>阈值</th>${r.poses.length>1?"<th>姿态间差</th>":""}</tr></thead><tbody>`+
-    r.stat.rows.map((x,j)=>`<tr><td>${jn(j)}</td><td>${fmt(x.mean)}</td><td>${fmt(x.sd)}</td><td>${fmt(par[j].thr,1)}</td>${r.poses.length>1?`<td style="${r.stat.spread[j]>BASE[j].thr*.5?"color:var(--warn)":""}">${fmt(r.stat.spread[j])}</td>`:""}</tr>`).join("")+"</tbody></table>"+
-    (r.poses.length<2?`<p style="margin-top:8px">建议把手臂摆到另外一两个常用姿态各标定一次，页面会比较不同姿态下的残差，判断重力模型准不准。</p>`:
+  if(!r.stat){ o.H=""; return; } const par=P(), multi=r.poses.length>1, src=r.stat.src||mon.src, noModel=!src.some(k=>k==="res"||k==="ext");
+  o.H=`<table class="tbl"><thead><tr><th></th><th>信号</th><th>零偏</th><th>噪声 σ</th><th>阈值</th>${multi?"<th>姿态间差</th>":""}</tr></thead><tbody>`+
+    r.stat.rows.map((x,j)=>`<tr><td>${jn(j)}</td><td style="font-family:var(--ui);color:var(--dim)">${SRC[src[j]].s}</td>`+(x?`<td>${fmt(x.mean)}</td><td>${fmt(x.sd)}</td><td>${fmt(par[j].thr,1)}</td>`:`<td>—</td><td>—</td><td>—</td>`)+(multi?`<td style="${!noModel&&r.stat.spread[j]>defThr(j,SRC[src[j]].unit)*.5?"color:var(--warn)":""}">${x?fmt(r.stat.spread[j]):"—"}</td>`:"")+"</tr>").join("")+"</tbody></table>"+
+    (noModel?`<p class="note" style="margin-top:8px">现在没有模型力矩，零偏等于这个姿态下的全部读数（重力也在里面），只在这个姿态附近有效。换了姿态必须重新标定。</p>`:
+     !multi?`<p style="margin-top:8px">建议把手臂摆到另外一两个常用姿态各标定一次，页面会比较不同姿态下的残差，判断重力模型准不准。</p>`:
      r.stat.spreadWarn?`<p class="note" style="margin-top:8px">不同姿态下残差差别较大，说明模型的重力项（质量、质心或电流系数）不准。单一零偏盖不住，换姿态后需要重新标定。</p>`:
      `<p class="note good" style="margin-top:8px">${r.poses.length} 个姿态下残差一致，模型可用。</p>`); }
 
@@ -581,6 +671,7 @@ function buildParams(){ const par=P(); $("ptBody").H=par.map((p,j)=>`<tr><td>${j
 function applyFeel(f){ const r=R(), par=P(); r.feel=f; for(let j=0;j<7;j++){ par[j].B=BASE[j].B*FEEL[f].kB; par[j].vmax=FEEL[f].v; } buildParams(); save(); }
 async function toggleAdm(){ const on=!S.adm, par=P();
   if(on){ const en=par.map((p,j)=>p.en?j:-1).filter(j=>j>=0); if(!en.length) return log("先选择至少一个参与导纳的关节","w");
+    const pm=en.filter(j=>unitOf(j)!=="N·m"); if(pm.length) return log(pm.map(jn).join("、")+" 的信号还不是力矩（N·m），不能用来做导纳。先让后端提供换算后的力矩","e");
     const r=R(), warn=[]; if(!r.stat) warn.push("还没做静态标定"); const nf=en.filter(j=>!r.fric[j]); if(nf.length) warn.push(nf.map(jn).join("、")+" 还没测摩擦");
     if(!await ask("开启关节导纳？",armCn()+" "+en.map(jn).join("、")+" 在受力超过阈值时会运动。"+(warn.length?"注意："+warn.join("；")+"，关节可能自己漂走。":"")+"页面会监测漂移并自动停止，但请把手放在硬件急停上。","开启")) return;
     const p=await send({type:"set_params",arm:S.arm,joints:par}); if(!p.ok) return log("参数下发失败，未开启导纳："+p.msg,"e"); en.forEach(j=>{ r.adm[j]={pushes:0,maxDeg:0,drift:false}; }); }
@@ -593,7 +684,7 @@ function render4(){ const r=R(), par=P(); if(!r.enInit){ par.forEach((p,j)=>p.en
   $("c5").H=en.map(j=>{ const A=r.adm[j]; return !A?li("",jn(j),"未试"):A.drift?li("no",jn(j),"出现漂移，已自动停止"):li(A.pushes?"ok":"",jn(j),"让开 "+A.pushes+" 次，最大 "+A.maxDeg.toFixed(1)+"°"); }).join(""); }
 
 /* ===================== 第 6 步：测试记录 ===================== */
-function reportRows(){ const r=R(), par=P(); return [0,1,2,3,4,5,6].map(j=>({j:jn(j), bias:r.stat?fmt(S.bias[S.arm][j]):"—", sd:r.stat?fmt(r.stat.rows[j].sd):"—", thr:fmt(par[j].thr,1),
+function reportRows(){ const r=R(), par=P(); return [0,1,2,3,4,5,6].map(j=>({j:jn(j), src:SRC[mon.src[j]].s+(unitOf(j)==="‰"?"":unitOf(j)?" N·m":""), bias:r.stat&&r.stat.rows[j]?fmt(S.bias[S.arm][j]):"—", sd:r.stat&&r.stat.rows[j]?fmt(r.stat.rows[j].sd):"—", thr:fmt(par[j].thr,1),
   fc:r.fric[j]?fmt(r.fric[j].Fc):"—", fv:r.fric[j]?fmt(r.fric[j].Fv):"—", det:r.det.seen[j]?fmt(r.det.peak[j],1):"—", adm:!r.adm[j]?"—":r.adm[j].drift?"漂移":r.adm[j].pushes?r.adm[j].maxDeg.toFixed(1)+"°":"未推" })); }
 function verdicts(){ const r=R(), v=[]; const c=checks();
   v.push([r.stat?(r.stat.spreadWarn?"wa":"ok"):"", "静态标定", r.stat?(r.poses.length+" 个姿态"+(r.stat.spreadWarn?"，残差随姿态变化大，重力模型需要校准":"")):"未做"]);
@@ -602,14 +693,14 @@ function verdicts(){ const r=R(), v=[]; const c=checks();
   const ad=r.adm.filter(Boolean); v.push([ad.some(x=>x.drift)?"no":ad.some(x=>x.pushes)?"ok":"", "导纳试运行", ad.length?ad.filter(x=>x.pushes).length+" 个关节让开正常"+(ad.some(x=>x.drift)?"，有关节漂移":""):"未做"]);
   return v; }
 function render5(){ const rows=reportRows(); $("rpOut").H=`<ul class="chk" style="margin-bottom:10px">`+verdicts().map(([c,t,d])=>`<li class="${c}"><div>${t} <span>${d}</span></div></li>`).join("")+`</ul>
-  <table class="tbl"><thead><tr><th>${armCn()}</th><th>零偏</th><th>σ</th><th>阈值</th><th>库仑</th><th>粘性</th><th>检出峰值</th><th>导纳</th></tr></thead><tbody>`+
-  rows.map(x=>`<tr><td>${x.j}</td><td>${x.bias}</td><td>${x.sd}</td><td>${x.thr}</td><td>${x.fc}</td><td>${x.fv}</td><td>${x.det}</td><td>${x.adm}</td></tr>`).join("")+"</tbody></table>";
+  <table class="tbl"><thead><tr><th>${armCn()}</th><th>信号</th><th>零偏</th><th>σ</th><th>阈值</th><th>库仑</th><th>粘性</th><th>检出峰值</th><th>导纳</th></tr></thead><tbody>`+
+  rows.map(x=>`<tr><td>${x.j}</td><td style="font-family:var(--ui);color:var(--dim)">${x.src}</td><td>${x.bias}</td><td>${x.sd}</td><td>${x.thr}</td><td>${x.fc}</td><td>${x.fv}</td><td>${x.det}</td><td>${x.adm}</td></tr>`).join("")+"</tbody></table>";
   $("rpCsv").disabled=!S.lastRec; }
-function reportText(){ const rows=reportRows(), par=P(); return "# 关节导纳测试记录 · "+armCn()+"\n\n时间："+new Date().toLocaleString("zh-CN",{hour12:false})+"　数据来源："+(S.mode==="live"?"真机":"模拟演示（非真实数据）")+"\n\n"+
-  verdicts().map(([c,t,d])=>"- "+t+"："+d).join("\n")+"\n\n| 关节 | 零偏 N·m | 噪声 σ | 阈值 | 库仑 N·m | 粘性 N·m·s/rad | 检出峰值 | 导纳让开 | M | B | K |\n|---|---|---|---|---|---|---|---|---|---|---|\n"+
-  rows.map((x,j)=>`| ${x.j} | ${x.bias} | ${x.sd} | ${x.thr} | ${x.fc} | ${x.fv} | ${x.det} | ${x.adm} | ${par[j].M} | ${par[j].B} | ${par[j].K} |`).join("\n")+"\n"; }
+function reportText(){ const rows=reportRows(), par=P(); return "# 关节导纳测试记录 · "+armCn()+"\n\n时间："+new Date().toLocaleString("zh-CN",{hour12:false})+"　数据来源："+(S.mode==="replay"||S.source==="replay"?connLabel+"（录好的数据）":S.mode==="live"?"真机"+(S.caps.motion?"":"（只读）"):"模拟演示（非真实数据）")+(S.enabled===false?"　驱动未使能":"")+"\n\n"+
+  verdicts().map(([c,t,d])=>"- "+t+"："+d).join("\n")+"\n\n| 关节 | 信号 | 零偏 | 噪声 σ | 阈值 | 库仑 N·m | 粘性 N·m·s/rad | 检出峰值 | 导纳让开 | M | B | K |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n"+
+  rows.map((x,j)=>`| ${x.j} | ${x.src} | ${x.bias} | ${x.sd} | ${x.thr} | ${x.fc} | ${x.fv} | ${x.det} | ${x.adm} | ${par[j].M} | ${par[j].B} | ${par[j].K} |`).join("\n")+"\n"; }
 function copy(text){ try{ return navigator.clipboard.writeText(text).then(()=>true,()=>false); }catch(e){ return Promise.resolve(false); } }
-function exportCsv(){ const rec=S.lastRec; if(!rec) return; const cols=["q","dq","tau_cur","tau_model","tau_ext"].flatMap(k=>[1,2,3,4,5,6,7].map(i=>k+i));
+function exportCsv(){ const rec=S.lastRec; if(!rec) return; const cols=["q","dq","tau_cur","tau_model","cur_permille","tau_sensor","observed"].flatMap(k=>[1,2,3,4,5,6,7].map(i=>k+i));
   const text="t,"+cols.join(",")+"\n"+rec.rows.join("\n")+"\n", name="admittance_"+rec.arm+"_"+new Date().toISOString().replace(/[:.]/g,"-").slice(0,19)+".csv";
   try{ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([text],{type:"text/csv"})); a.download=name; document.body.appendChild(a); a.click(); a.remove(); }catch(e){}
   copy(text); log("已导出 "+rec.rows.length+" 行（碰撞检测期间的全部信号）。预览环境里下载会被拦，数据同时在剪贴板里","k"); }
@@ -699,7 +790,7 @@ function initViewer(){
 
 /* ===================== 事件绑定 ===================== */
 $("armSeg").onclick=e=>{ const arm=e.target.dataset.arm; if(!arm||arm===S.arm) return; if(S.task||det.phase||S.adm) return log("测试或导纳进行中，不能切换手臂","w");
-  S.arm=arm; document.querySelectorAll("#armSeg button").forEach(b=>b.classList.toggle("sel",b.dataset.arm===arm)); S.buf=newBuf(); mon.n=0; mon.over.fill(false);
+  S.arm=arm; document.querySelectorAll("#armSeg button").forEach(b=>b.classList.toggle("sel",b.dataset.arm===arm)); S.buf=newBuf(); resetMon(); mon.lastWall=performance.now();
   buildRail(); buildParams(); selectJoint(S.sel); renderAll(); if(V.ok&&$("v3wrap").dataset.view==="arm") V.view("arm"); };
 $("connChip").onclick=()=>{ const o=$("connPanel").classList.toggle("open"); $("connChip").setAttribute("aria-expanded",o); $("connBtn").textContent=S.mode==="live"?"断开":"连接真机"; $("simBtn").textContent=S.mode==="sim"?"退出模拟":"模拟演示"; };
 $("connBtn").onclick=()=>{ if(S.mode==="live"){ disconnect(); log("已断开"); renderAll(); } else { const u=$("wsUrl").value.trim(); if(!u) return log("请先填写桥接地址，例如 ws://192.168.x.x:18150/ws","w"); connectLive(u); } $("connPanel").classList.remove("open"); };
@@ -707,6 +798,12 @@ $("simBtn").onclick=()=>{ if(S.mode==="sim"){ disconnect(); log("已退出模拟
 document.addEventListener("pointerdown",e=>{ if(!e.target.closest("#connPanel,#connChip")) $("connPanel").classList.remove("open"); });
 $("stopBtn").onclick=async()=>{ S.abort=true; if(det.phase) endDetect(); const r=await send({type:"stop"}); if(!r.ok) log("停止命令未被确认："+r.msg+"。如有危险请按硬件急停","e"); };
 $("rawChk").onchange=e=>{ S.showRaw=e.target.checked; };
+$("srcSel").onchange=e=>{ S.srcSel[S.arm][S.sel]=e.target.value; srcOptKey=""; save(); };
+$("rpSample").onclick=()=>{ $("connPanel").classList.remove("open"); fetch("demo_joints.csv").then(r=>{ if(!r.ok) throw 0; return r.text(); }).then(t=>startReplay(t,"合成关节反馈")).catch(()=>log("样本文件没读到（直接双击打开页面时浏览器不让读旁边的文件）。用「打开 CSV…」选它","w")); };
+$("rpOpen").onclick=()=>$("rpFile").click();
+const readCsv=f=>{ if(!f) return; const fr=new FileReader(); fr.onload=()=>startReplay(String(fr.result),f.name.replace(/\.csv$/i,"")); fr.readAsText(f); };
+$("rpFile").onchange=e=>{ $("connPanel").classList.remove("open"); readCsv(e.target.files[0]); e.target.value=""; };
+window.addEventListener("dragover",e=>e.preventDefault()); window.addEventListener("drop",e=>{ e.preventDefault(); const f=e.dataTransfer&&e.dataTransfer.files[0]; if(f&&/\.csv$/i.test(f.name)) readCsv(f); });
 $("steps").addEventListener("click",e=>{ const h=e.target.closest(".shead"); if(h) return goStep(+h.parentElement.dataset.s); if(e.target.closest("[data-next]")) return goStep(S.step+1);
   const en=e.target.closest("[data-en]"); if(en&&!S.adm){ const p=P()[+en.dataset.en]; p.en=!p.en; save(); render4(); } const f=e.target.closest("#feelSeg button"); if(f&&!S.adm){ applyFeel(+f.dataset.f); render4(); } });
 $("ptBody").addEventListener("input",e=>{ const el=e.target, j=+el.dataset.j, k=el.dataset.k; if(k) { P()[j][k]=Math.max(0,parseFloat(el.value)||0); save(); } });
@@ -718,21 +815,19 @@ $("admBtn").onclick=toggleAdm;
 $("pushBtn").onclick=()=>send({type:"sim_push",arm:S.arm,joint:S.sel,torque:BASE[S.sel].thr*2.2});
 $("rpCopy").onclick=async()=>{ const ok=await copy(reportText()); log(ok?"测试记录已复制，可以直接粘贴到文档或聊天里":"复制被浏览器拦截了", ok?"k":"w"); };
 $("rpCsv").onclick=exportCsv;
-$("rpReset").onclick=async()=>{ if(!await ask("清空"+armCn()+"的记录？","零偏、阈值、摩擦和各步结果都会恢复到初始状态。","清空")) return; S.res[S.arm]=blankRes(); S.params[S.arm]=DEFAULT_PARAMS(); S.bias[S.arm]=new Array(7).fill(0); save(); buildParams(); syncBackend(); goStep(0); };
+$("rpReset").onclick=async()=>{ if(!await ask("清空"+armCn()+"的记录？","零偏、阈值、摩擦和各步结果都会恢复到初始状态。","清空")) return; S.res[S.arm]=blankRes(); S.params[S.arm]=DEFAULT_PARAMS(); S.bias[S.arm]=new Array(7).fill(0); S.srcKey[S.arm]=new Array(7).fill(""); mon.src.fill("none"); save(); buildParams(); syncBackend(); goStep(0); };
 window.addEventListener("keydown",e=>{ if(e.key==="Escape"){ if($("v3wrap").classList.contains("big")) $("v3big").click(); $("connPanel").classList.remove("open"); }
   if(e.code==="Space"&&!/INPUT|SELECT|BUTTON|SUMMARY/.test(document.activeElement.tagName)){ e.preventDefault(); $("stopBtn").click(); } });
 
 /* ===================== 启动 ===================== */
-(function restore(){ const ok=o=>o&&o.left&&o.right; const p=store.get("params",null); if(ok(p)&&p.left.length===7&&p.right.length===7) S.params=p;
-  const b=store.get("bias",null); if(ok(b)&&b.left.length===7) S.bias=b; const r=store.get("res3",null); if(ok(r)&&r.left.fric&&r.left.det) S.res={left:Object.assign(blankRes(),r.left),right:Object.assign(blankRes(),r.right)};
-  S.step=Math.max(0,Math.min(5,store.get("step",0)|0)); })();
-buildRail(); buildParams(); selectJoint(0); renderAll(); initViewer();
+S.step=Math.max(0,Math.min(5,store.get("step",0)|0));
+buildRail(); loadProfile("demo"); selectJoint(0); renderAll(); initViewer();
 const savedUrl=store.get("url",""), served=location.protocol==="http:"&&location.hostname;
 $("wsUrl").value=savedUrl||(served?"ws://"+location.host+"/ws":"");
 if(served) connectLive($("wsUrl").value,true); else startSim();   // 由工控机提供页面时自动连真机，否则先进模拟演示
 let frameNo=0, lastUi=0;
 (function loop(now){ drawChart(); renderRail(); if(V.ok&&(frameNo++&1)===0) V.render();
-  if(now-lastUi>250){ lastUi=now; tickDetect(); if(!document.activeElement||!document.activeElement.closest||!document.activeElement.closest("#pt")){ renderStepper(); renderStep(); } }
+  if(now-lastUi>250){ lastUi=now; tickDetect(); refreshChip(); renderSrc(); if(mon.dirty){ mon.dirty=false; buildParams(); save(); } if(!document.activeElement||!document.activeElement.closest||!document.activeElement.closest("#pt")){ renderStepper(); renderStep(); } }
   requestAnimationFrame(loop); })(0);
 </script>
 </body>
