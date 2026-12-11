@@ -1,0 +1,61 @@
+{
+ "alfav3_mobile_1124_compat.urdf": {
+  "source": "03_DYNAMICS_AND_MODEL/model_20261127_no_meshes/urdf/alfav3_mobile_1124_compat.urdf",
+  "sha256": "23a994041f5d4b164729fe13a192c7ec2bd76649b35b7c33289b62dac82db5a7",
+  "modified": false
+ },
+ "unified_20261112_r2_robot_alfav3_mobile.urdf": {
+  "source": "03_DYNAMICS_AND_MODEL/P7_simulation_evidence/authoritative_robot_alfav3_mobile.urdf",
+  "sha256": "2391196b0a886b97d3c119c7ffd6b45a74d233bcd4856b049601fdc26860050e",
+  "modified": false
+ },
+ "p7_dynamics_fitted_payload.urdf": {
+  "source": "03_DYNAMICS_AND_MODEL/P7_simulation_evidence/dynamics_fitted_payload.urdf",
+  "sha256": "9ea297095ecc4a7fea0f93c118f073a501530d6464f99111d1553312aa806f2a",
+  "modified": false
+ },
+ "home.yaml": {
+  "source": "LA77 接触判据仿真资料 config/home.yaml",
+  "sha256": "8ef9502ef65a621018d659fc8300b19736f529ca95a1422337f65265d5d09ec6",
+  "modified": false
+ },
+ "channel_contract_v3_pdo_verified.json": {
+  "source": "02_JOINT_SPACE_OFFLINE_FOUNDATION/joint_contact_research/config/channel_contract_v3_pdo_verified.json",
+  "source_sha256": "c5e3bb9fd0c631529bd8ed8faf73f5f5b1944234109756515dd81d931310fa69",
+  "sha256": "f17bca9238d871d04d16ee18d90bbb22d8c30b07deb9306a23c84ed655f7a2c6",
+  "modified": true,
+  "change": "主机名、账号、网络地址替换为 <redacted>；其余内容不变（重新排版）"
+ },
+ "p7_DEV_A_LOW_left_decimated.csv": {
+  "source": "03_DYNAMICS_AND_MODEL/P7_simulation_evidence/DEV_A_LOW.csv",
+  "source_sha256": "04a84ea029ea808f0448319db05d5b4317d50a5ff24401e7af79682cbc141572",
+  "sha256": "f29b37a65d1486e404fd1c260196e9dfdf1ae072c3f4e0b3d8fe81290ffff3af",
+  "modified": true,
+  "change": "只保留左臂 7 个关节的列，每 10 行取 1 行",
+  "rows": 301
+ },
+ "p7_DEV_B_MEDIUM_left_decimated.csv": {
+  "source": "03_DYNAMICS_AND_MODEL/P7_simulation_evidence/DEV_B_MEDIUM.csv",
+  "source_sha256": "9996387a59cf61aa66ad652860c041606741eb848898a87300a6ae220b9186e5",
+  "sha256": "b16b2d6124347976d71684e85dd5ba7a0884f96a9fc48a8c755d9a082e7d2280",
+  "modified": true,
+  "change": "只保留左臂 7 个关节的列，每 10 行取 1 行",
+  "rows": 201
+ },
+ "p7_DEV_C_HIGH_left_decimated.csv": {
+  "source": "03_DYNAMICS_AND_MODEL/P7_simulation_evidence/DEV_C_HIGH.csv",
+  "source_sha256": "2702839977f5f254d260579ba6654fdf4b12ff7ecb4822c42c7571f9a452eaed",
+  "sha256": "6c5b71622fd8ea4e71bbb5375e0644d1b580805584f6eef922670bf11e57efc1",
+  "modified": true,
+  "change": "只保留左臂 7 个关节的列，每 10 行取 1 行",
+  "rows": 126
+ },
+ "p7_VAL_D_HELD_OUT_left_decimated.csv": {
+  "source": "03_DYNAMICS_AND_MODEL/P7_simulation_evidence/VAL_D_HELD_OUT.csv",
+  "source_sha256": "091173895f512743c611ef53e21e04035a69ed76ab70521299949bc402fafe00",
+  "sha256": "80be0b303a551758fc542731add380b05b97d7bfffeed591c29804e2d0220d10",
+  "modified": true,
+  "change": "只保留左臂 7 个关节的列，每 10 行取 1 行",
+  "rows": 188
+ }
+}

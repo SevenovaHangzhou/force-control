@@ -1,0 +1,1130 @@
+<?xml version='1.0' encoding='utf-8'?>
+<robot name="alfav3_mobile_1124_compat">
+  <link name="base_link">
+    <inertial>
+      <origin xyz="-0.171183971011858 -0.000129721535203758 0.2285902433026" rpy="0 0 0" />
+      <mass value="82.9166597447495" />
+      <inertia ixx="6.71556027886353" ixy="0.00158896810470935" ixz="-0.0250490270766453" iyy="6.50997380502877" iyz="0.00149548598169378" izz="5.01168022532608" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/base_link.stl" />
+      </geometry>
+      <material name="base_link_color">
+        <color rgba="0.6 0.64 0.7 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/base_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="suspension_link">
+    <inertial>
+      <origin xyz="-0.076716653575315 6.331929207112e-05 -0.03116456618351" rpy="0 0 0" />
+      <mass value="59.24165980113" />
+      <inertia ixx="3.165264881335" ixy="-0.0002572861840224" ixz="-0.0152964718696" iyy="0.7942934460099" iyz="0.0001399017847938" izz="3.239589110051" />
+    </inertial>
+    <visual>
+      <origin xyz="-0.0747829709267 0 -0.082" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/active_suspension_link.stl" />
+      </geometry>
+      <material name="active_suspension_link_color">
+        <color rgba="0.6 0.64 0.7 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-0.0747829709267 0 -0.082" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/active_suspension_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="suspension" type="prismatic">
+    <origin xyz="-0.305 0 0" rpy="0 0 0" />
+    <parent link="base_link" />
+    <child link="suspension_link" />
+    <axis xyz="0 0 1" />
+    <limit lower="0" upper="0" effort="0" velocity="0" />
+  </joint>
+  <link name="steer1">
+    <visual>
+      <origin xyz="0 0 0" rpy="-3.1415926535897 3.4641020674187e-07 -1.570796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/steer1.stl" />
+      </geometry>
+      <material name="steer1_color">
+        <color rgba="0.6 0.64 0.7 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="-3.1415926535897 3.4641020674187e-07 -1.570796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/steer1.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="steer1_joint" type="revolute">
+    <origin xyz="0.2302170290733 0.305 -0.0145" rpy="3.1415923071796 0 -1.570796" />
+    <parent link="base_link" />
+    <child link="steer1" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.356194490192345" upper="2.356194490192345" effort="10" velocity="5" />
+  </joint>
+  <link name="wheel1">
+    <visual>
+      <origin xyz="0 0 0" rpy="1.5707963267949 3.2679490402643e-07 -3.4641021451343e-07" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/wheel1.stl" />
+      </geometry>
+      <material name="wheel1_color">
+        <color rgba="0.18 0.2 0.23 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963267949 3.2679490402643e-07 -3.4641021451343e-07" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/wheel1.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="wheel1_joint" type="continuous">
+    <origin xyz="-9.7277741417656e-13 2.8883768682653e-06 0.25550000000102" rpy="1.5707963267949 0 -1.5707963267949" />
+    <parent link="steer1" />
+    <child link="wheel1" />
+    <axis xyz="0 0 1" />
+    <limit effort="10" velocity="31.4" />
+  </joint>
+  <link name="steer2">
+    <visual>
+      <origin xyz="0 0 0" rpy="-3.1415926535897 3.4641020674187e-07 -1.570796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/steer2.stl" />
+      </geometry>
+      <material name="steer2_color">
+        <color rgba="0.6 0.64 0.7 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="-3.1415926535897 3.4641020674187e-07 -1.570796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/steer2.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="steer2_joint" type="revolute">
+    <origin xyz="0.2302170290733 -0.305 -0.0145" rpy="3.1415923071796 0 -1.570796" />
+    <parent link="base_link" />
+    <child link="steer2" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.356194490192345" upper="2.356194490192345" effort="10" velocity="5" />
+  </joint>
+  <link name="wheel2">
+    <visual>
+      <origin xyz="0 0 0" rpy="1.5707963267949 3.2679490402643e-07 -3.4641021451343e-07" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/wheel2.stl" />
+      </geometry>
+      <material name="wheel2_color">
+        <color rgba="0.18 0.2 0.23 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707963267949 3.2679490402643e-07 -3.4641021451343e-07" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/wheel2.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="wheel2_joint" type="continuous">
+    <origin xyz="-9.7277741417656e-13 2.8883768682653e-06 0.25550000000102" rpy="1.5707963267949 0 -1.5707963267949" />
+    <parent link="steer2" />
+    <child link="wheel2" />
+    <axis xyz="0 0 1" />
+    <limit effort="10" velocity="31.4" />
+  </joint>
+  <link name="steer4">
+    <visual>
+      <origin xyz="0 0 0" rpy="-3.1415926535897 -3.4641020651982e-07 1.570796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/steer3.stl" />
+      </geometry>
+      <material name="steer3_color">
+        <color rgba="0.6 0.64 0.7 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="-3.1415926535897 -3.4641020651982e-07 1.570796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/steer3.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="steer4_joint" type="revolute">
+    <origin xyz="-0.0747829709267 -0.305 -0.064" rpy="3.1415923071796 0 1.570796" />
+    <parent link="suspension_link" />
+    <child link="steer4" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.356194490192345" upper="2.356194490192345" effort="10" velocity="5" />
+  </joint>
+  <link name="wheel4">
+    <visual>
+      <origin xyz="0 0 0" rpy="-1.5707963267949 3.26794896921e-07 3.1415923071796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/wheel3.stl" />
+      </geometry>
+      <material name="wheel3_color">
+        <color rgba="0.18 0.2 0.23 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="-1.5707963267949 3.26794896921e-07 3.1415923071796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/wheel3.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="wheel4_joint" type="continuous">
+    <origin xyz="9.7283292532779e-13 2.9055241734244e-06 0.20600000000102" rpy="1.5707963267949 0 -1.5707963267949" />
+    <parent link="steer4" />
+    <child link="wheel4" />
+    <axis xyz="0 0 -1" />
+    <limit effort="10" velocity="31.4" />
+  </joint>
+  <link name="steer3">
+    <visual>
+      <origin xyz="0 0 0" rpy="-3.1415926535897 -3.4641020651982e-07 1.570796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/steer4.stl" />
+      </geometry>
+      <material name="steer4_color">
+        <color rgba="0.6 0.64 0.7 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="-3.1415926535897 -3.4641020651982e-07 1.570796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/steer4.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="steer3_joint" type="revolute">
+    <origin xyz="-0.0747829709267 0.305 -0.095" rpy="3.1415923071796 0 1.570796" />
+    <parent link="suspension_link" />
+    <child link="steer3" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.356194490192345" upper="2.356194490192345" effort="10" velocity="5" />
+  </joint>
+  <link name="wheel3">
+    <visual>
+      <origin xyz="0 0 0" rpy="-1.5707963267949 3.26794896921e-07 3.1415923071796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/wheel4.stl" />
+      </geometry>
+      <material name="wheel4_color">
+        <color rgba="0.18 0.2 0.23 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="0 0 0" rpy="-1.5707963267949 3.26794896921e-07 3.1415923071796" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/wheel4.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="wheel3_joint" type="continuous">
+    <origin xyz="9.7283292532779e-13 2.916262889785e-06 0.17500000000102" rpy="1.5707963267949 0 -1.5707963267949" />
+    <parent link="steer3" />
+    <child link="wheel3" />
+    <axis xyz="0 0 -1" />
+    <limit effort="10" velocity="31.4" />
+  </joint>
+  <link name="ultrasonic_channel_2_link">
+    <inertial>
+      <origin xyz="-0.0113771688108 0 0" rpy="0 0 0" />
+      <mass value="0.01190341287465" />
+      <inertia ixx="1.230909665535e-06" ixy="-2.379976437875e-23" ixz="8.630168266397e-24" iyy="7.544422238428e-07" iyz="9.742848898026e-22" izz="1.449170906996e-06" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_2_link.stl" />
+      </geometry>
+      <material name="ultrasonic_channel_1_link_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_2_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ultrasonic_channel_2_joint" type="fixed">
+    <origin xyz="0.4047170290733 0.3145 0.019" rpy="0 0 0" />
+    <parent link="base_link" />
+    <child link="ultrasonic_channel_2_link" />
+  </joint>
+  <link name="ultrasonic_channel_3_link">
+    <inertial>
+      <origin xyz="-0.0113771688108 0 0" rpy="0 0 0" />
+      <mass value="0.01190341287465" />
+      <inertia ixx="1.230909665535e-06" ixy="3.897783854697e-23" ixz="2.137460416464e-23" iyy="7.544422238428e-07" iyz="-6.677281703182e-22" izz="1.449170906996e-06" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_3_link.stl" />
+      </geometry>
+      <material name="ultrasonic_channel_2_link_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_3_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ultrasonic_channel_3_joint" type="fixed">
+    <origin xyz="0.4047170290733 -0.3145 0.019" rpy="0 0 0" />
+    <parent link="base_link" />
+    <child link="ultrasonic_channel_3_link" />
+  </joint>
+  <link name="ultrasonic_channel_4_link">
+    <inertial>
+      <origin xyz="-0.0113771688108 0 0" rpy="0 0 0" />
+      <mass value="0.01190341287465" />
+      <inertia ixx="1.230909665535e-06" ixy="3.897783854697e-23" ixz="2.137460416464e-23" iyy="7.544422238428e-07" iyz="-5.100738595837e-23" izz="1.449170906996e-06" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_4_link.stl" />
+      </geometry>
+      <material name="ultrasonic_channel_3_link_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_4_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ultrasonic_channel_4_joint" type="fixed">
+    <origin xyz="0.2397170290733 -0.4795 0.019" rpy="0 0 -1.570796326795" />
+    <parent link="base_link" />
+    <child link="ultrasonic_channel_4_link" />
+  </joint>
+  <link name="ultrasonic_channel_5_link">
+    <inertial>
+      <origin xyz="-0.0113771688108 0 0" rpy="0 0 0" />
+      <mass value="0.01190341287465" />
+      <inertia ixx="1.230909665535e-06" ixy="-3.897783854697e-23" ixz="-2.137460416464e-23" iyy="7.544422238428e-07" iyz="6.468818102728e-23" izz="1.449170906996e-06" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_5_link.stl" />
+      </geometry>
+      <material name="ultrasonic_channel_4_link_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_5_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ultrasonic_channel_5_joint" type="fixed">
+    <origin xyz="-0.3892829709267 -0.4795 0.019" rpy="0 0 -1.570796326795" />
+    <parent link="base_link" />
+    <child link="ultrasonic_channel_5_link" />
+  </joint>
+  <link name="ultrasonic_channel_6_link">
+    <inertial>
+      <origin xyz="-0.0113771688108 0 0" rpy="0 0 0" />
+      <mass value="0.01190341287465" />
+      <inertia ixx="1.230909665535e-06" ixy="-3.897783854697e-23" ixz="-2.137460416464e-23" iyy="7.544422238428e-07" iyz="6.814089653871e-22" izz="1.449170906996e-06" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_6_link.stl" />
+      </geometry>
+      <material name="ultrasonic_channel_5_link_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_6_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ultrasonic_channel_6_joint" type="fixed">
+    <origin xyz="-0.5542829709267 -0.3145 0.019" rpy="0 0 3.1415926535896" />
+    <parent link="base_link" />
+    <child link="ultrasonic_channel_6_link" />
+  </joint>
+  <link name="ultrasonic_channel_7_link">
+    <inertial>
+      <origin xyz="-0.0113771688108 0 0" rpy="0 0 0" />
+      <mass value="0.01190341287465" />
+      <inertia ixx="1.230909665535e-06" ixy="3.897783854697e-23" ixz="2.137460416464e-23" iyy="7.544422238428e-07" iyz="-9.187241383508e-22" izz="1.449170906996e-06" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_7_link.stl" />
+      </geometry>
+      <material name="ultrasonic_channel_6_link_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_7_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ultrasonic_channel_7_joint" type="fixed">
+    <origin xyz="-0.5542829709267 0.3145 0.019" rpy="0 0 -3.1415926535896" />
+    <parent link="base_link" />
+    <child link="ultrasonic_channel_7_link" />
+  </joint>
+  <link name="ultrasonic_channel_8_link">
+    <inertial>
+      <origin xyz="-0.0113771688108 0 0" rpy="0 0 0" />
+      <mass value="0.01190341287465" />
+      <inertia ixx="1.230909665535e-06" ixy="3.897783854697e-23" ixz="2.137460416464e-23" iyy="7.544422238428e-07" iyz="-5.100738595837e-23" izz="1.449170906996e-06" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_8_link.stl" />
+      </geometry>
+      <material name="ultrasonic_channel_7_link_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_8_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ultrasonic_channel_8_joint" type="fixed">
+    <origin xyz="-0.3892829709267 0.4795 0.019" rpy="0 0 1.570796326795" />
+    <parent link="base_link" />
+    <child link="ultrasonic_channel_8_link" />
+  </joint>
+  <link name="ultrasonic_channel_1_link">
+    <inertial>
+      <origin xyz="-0.0113771688108 0 0" rpy="0 0 0" />
+      <mass value="0.01190341287465" />
+      <inertia ixx="1.230909665535e-06" ixy="-2.028764622455e-24" ixz="-2.289844706821e-23" iyy="7.544422238428e-07" iyz="4.374820283579e-23" izz="1.449170906996e-06" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_1_link.stl" />
+      </geometry>
+      <material name="ultrasonic_channel_8_link_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/ultrasonic_channel_1_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="ultrasonic_channel_1_joint" type="fixed">
+    <origin xyz="0.2397170290733 0.4795 0.019" rpy="0 0 1.570796326795" />
+    <parent link="base_link" />
+    <child link="ultrasonic_channel_1_link" />
+  </joint>
+  <link name="imu_link">
+    <inertial>
+      <origin xyz="3.539254491008e-06 0.00396518115022 -0.01194033758994" rpy="0 0 0" />
+      <mass value="0.01937552841289" />
+      <inertia ixx="6.352047310557e-06" ixy="1.484030323214e-09" ixz="-2.702560710364e-10" iyy="4.251834461352e-06" iyz="1.934949585648e-07" izz="8.828396041317e-06" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/imu_link.stl" />
+      </geometry>
+      <material name="imu_link_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/imu_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="base_link_to_imu" type="fixed">
+    <origin xyz="0.3422170290733 0 -0.133000025458" rpy="0 0 1.570796326795" />
+    <parent link="base_link" />
+    <child link="imu_link" />
+  </joint>
+  <link name="lidar_main">
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/front_mid360.stl" />
+      </geometry>
+      <material name="front_mid360_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/front_mid360.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lidar_main_fixed" type="fixed">
+    <origin xyz="0.390660583201 0 0.02237072054203" rpy="0 0.2617993877992 0" />
+    <parent link="base_link" />
+    <child link="lidar_main" />
+  </joint>
+  <link name="lidar_rear">
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/behind_mid360.stl" />
+      </geometry>
+      <material name="behind_mid360_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/behind_mid360.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="lidar_rear_fixed" type="fixed">
+    <origin xyz="-0.1567829709267 0 1.55761" rpy="0 -1.5707963267948 0" />
+    <parent link="base_link" />
+    <child link="lidar_rear" />
+  </joint>
+  <link name="updown_link">
+    <inertial>
+      <origin xyz="0.2337008441384 -9.704152861025e-05 0.09287216761971" rpy="0 0 0" />
+      <mass value="33.56459350074" />
+      <inertia ixx="1.622721934326" ixy="-0.0008250218811402" ixz="-0.04012019895847" iyy="0.468296175702" iyz="-0.0001264538695073" izz="1.717139019007" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/updown_link.stl" />
+      </geometry>
+      <material name="updown_link_color">
+        <color rgba="0.44 0.61 0.72 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/updown_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="updown" type="prismatic">
+    <origin xyz="0.102217 -5e-06 1.662901" rpy="3.1415923071796 0 0" />
+    <parent link="base_link" />
+    <child link="arm_carriage" />
+    <axis xyz="0 3.464102066194e-07 -0.99999999999994" />
+    <limit lower="-1.05" upper="0" effort="10" velocity="0.167" />
+  </joint>
+  <link name="point_arm_carriage" />
+  <joint name="arm_carriage_fixed" type="fixed">
+    <origin xyz="0.269 0 0.04774990747593" rpy="0 0 0" />
+    <parent link="updown_link" />
+    <child link="point_arm_carriage" />
+  </joint>
+  <link name="chest_camera_left">
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/chest_camera_left.stl" />
+      </geometry>
+      <material name="chest_camera_left_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/chest_camera_left.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="chest_camera_left_fixed" type="fixed">
+    <origin xyz="0.3833149179216 0.05999988247221 -0.1042408112015" rpy="0 0.5235987755983 0" />
+    <parent link="updown_link" />
+    <child link="chest_camera_left" />
+  </joint>
+  <link name="H1_Link">
+    <inertial>
+      <origin xyz="-0.001660566151387 -0.001777193626525 0.0666913928842" rpy="0 0 0" />
+      <mass value="0.6327690099072" />
+      <inertia ixx="0.002387679275529" ixy="7.455433033096e-06" ixz="5.857636765772e-05" iyy="0.00249083944256" iyz="5.191846607698e-06" izz="0.000722591764458" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/H1_Link.stl" />
+      </geometry>
+      <material name="H1_Link_color">
+        <color rgba="0.6 0.64 0.7 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/H1_Link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="H1_joint" type="revolute">
+    <origin xyz="0.31700002907332 -5.0595482641866e-06 0.17190099999825" rpy="-3.1415923071796 0 0" />
+    <parent link="arm_carriage" />
+    <child link="H1_Link" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.7853981633974483" upper="0.7853981633974483" effort="10" velocity="5" />
+  </joint>
+  <link name="H2_Link">
+    <inertial>
+      <origin xyz="0.008186998021403 0.05440968718622 0.0004598439335442" rpy="0 0 0" />
+      <mass value="0.1638258252758" />
+      <inertia ixx="0.000464328445162" ixy="6.178653458862e-05" ixz="-6.076049138729e-07" iyy="0.0002455707647379" iyz="-4.064742147718e-06" izz="0.0003858943546332" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/H2_Link.stl" />
+      </geometry>
+      <material name="H2_Link_color">
+        <color rgba="0.6 0.64 0.7 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/H2_Link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="H2_joint" type="revolute">
+    <origin xyz="-0.02 0 0.063" rpy="1.570796326795 0 0" />
+    <parent link="H1_Link" />
+    <child link="H2_Link" />
+    <axis xyz="0 0 1" />
+    <limit lower="-0.6981317007977318" upper="0.6108652381980153" effort="10" velocity="5" />
+  </joint>
+  <link name="Leye_link">
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/head_camera_left.stl" />
+      </geometry>
+      <material name="head_camera_left_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/head_camera_left.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="Leye_joint" type="fixed">
+    <origin xyz="0.03286615121504 0.1117075699558 -0.05999992062909" rpy="-1.570796326795 0 0" />
+    <parent link="H2_Link" />
+    <child link="Leye_link" />
+  </joint>
+  <link name="mid360_Link">
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/head_mid360.stl" />
+      </geometry>
+      <material name="head_mid360_color">
+        <color rgba="0.28 0.35 0.4 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/head_mid360.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="mid360_joint" type="fixed">
+    <origin xyz="0.05857012784481 0.06601924056093 0" rpy="-1.570796326795 0 -0.3788450448076" />
+    <parent link="H2_Link" />
+    <child link="mid360_Link" />
+  </joint>
+  <link name="right_link1">
+    <inertial>
+      <origin xyz="0.016713766493909 -6.3992361740801e-06 -0.012803626384891" rpy="0 -6.3181641296595e-07 1.5707963267949" />
+      <mass value="12.08176792617" />
+      <inertia ixx="0.05256190789318" ixy="0.0006342744419891" ixz="8.318747693776e-06" iyy="0.05343151346443" iyz="-0.003359481392288" izz="0.04080420454571" />
+    </inertial>
+    <visual>
+      <origin xyz="2.9073319973705e-08 3.1382265608393e-07 -5.0324737449481e-06" rpy="0 -6.3181641296595e-07 1.5707963267949" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link1.stl" />
+      </geometry>
+      <material name="right_link1_color">
+        <color rgba="0.31 0.47 0.59 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="2.9073319973705e-08 3.1382265608393e-07 -5.0324737449481e-06" rpy="0 -6.3181641296595e-07 1.5707963267949" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link1.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="right_joint1" type="revolute">
+    <origin xyz="0.266 0.436591 0.248166" rpy="-1.832596 0 0" />
+    <parent link="arm_carriage" />
+    <child link="right_link1" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.96705972839" upper="2.96705972839" effort="647" velocity="1.309" />
+  </joint>
+  <link name="right_link2">
+    <inertial>
+      <origin xyz="8.8559561586971e-06 -0.16902011726154 -0.00048107579128073" rpy="3.141592411376 -3.1565991021054e-07 -1.0196154232034e-06" />
+      <mass value="9.001704067435" />
+      <inertia ixx="0.03855722128181" ixy="-4.90809549149e-06" ixz="9.773924542538e-07" iyy="0.03028364118562" iyz="-9.705646024764e-05" izz="0.04734694054595" />
+    </inertial>
+    <visual>
+      <origin xyz="-9.9936871489348e-07 4.9422200210092e-06 -2.9084137709301e-08" rpy="3.141592411376 -3.1565991021054e-07 -1.0196154232034e-06" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link2.stl" />
+      </geometry>
+      <material name="right_link2_color">
+        <color rgba="0.31 0.47 0.59 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-9.9936871489348e-07 4.9422200210092e-06 -2.9084137709301e-08" rpy="3.141592411376 -3.1565991021054e-07 -1.0196154232034e-06" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link2.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="right_joint2" type="revolute">
+    <origin xyz="0 0 0" rpy="-1.570796 -0.261799 1.570796" />
+    <parent link="right_link1" />
+    <child link="right_link2" />
+    <axis xyz="0 0 -1" />
+    <limit lower="-2.129301687433" upper="1.605702911835" effort="647" velocity="1.309" />
+  </joint>
+  <link name="right_link3">
+    <inertial>
+      <origin xyz="1.645968766848e-06 -0.00364396381426 -0.025522871946554" rpy="3.1415913071795 -8.4580724646344e-08 -3.1415923379301" />
+      <mass value="11.22764247542" />
+      <inertia ixx="0.0873413719052" ixy="2.973717154788e-06" ixz="-6.04286994454e-06" iyy="0.08257683319975" iyz="0.001156534425101" izz="0.0388615532509" />
+    </inertial>
+    <visual>
+      <origin xyz="-9.3477633245076e-08 -1.5152925425532e-06 -4.9421757635226e-06" rpy="3.1415913071795 -8.4580724646344e-08 -3.1415923379301" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link3.stl" />
+      </geometry>
+      <material name="right_link3_color">
+        <color rgba="0.31 0.47 0.59 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-9.3477633245076e-08 -1.5152925425532e-06 -4.9421757635226e-06" rpy="3.1415913071795 -8.4580724646344e-08 -3.1415923379301" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link3.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="right_joint3" type="revolute">
+    <origin xyz="0 -0.506 0" rpy="3.5281322308123e-10 1.570796 -1.5707959996472" />
+    <parent link="right_link2" />
+    <child link="right_link3" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.96705972839" upper="2.96705972839" effort="484" velocity="1.309" />
+  </joint>
+  <link name="right_link4">
+    <inertial>
+      <origin xyz="-3.7158481600274e-06 -0.16735233177855 -0.0003138664482471" rpy="3.1415916339745 3.1565965996627e-07 -3.141592569009" />
+      <mass value="4.616" />
+      <inertia ixx="0.0313104951391" ixy="-3.384295350596e-07" ixz="-0.000693553399828" iyy="0.01686913544625" iyz="0.00106952106937" izz="0.03839680152758" />
+    </inertial>
+    <visual>
+      <origin xyz="-9.3477633300587e-08 4.9421752682521e-06 -1.5152941579277e-06" rpy="3.1415916339745 3.1565965996627e-07 -3.141592569009" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link4.stl" />
+      </geometry>
+      <material name="right_link4_color">
+        <color rgba="0.31 0.47 0.59 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-9.3477633300587e-08 4.9421752682521e-06 -1.5152941579277e-06" rpy="3.1415916339745 3.1565965996627e-07 -3.141592569009" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link4.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="right_joint4" type="revolute">
+    <origin xyz="0 0 0" rpy="-1.570796 0 0" />
+    <parent link="right_link3" />
+    <child link="right_link4" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.530727415392" upper="2.530727415392" effort="459" velocity="1.749" />
+  </joint>
+  <link name="right_link5">
+    <visual>
+      <origin xyz="-5.3386168319403e-08 -1.9985901913433e-06 -4.9421761696422e-06" rpy="-1.3464101127347e-06 -8.4580724646344e-08 -3.1415923379301" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link5.stl" />
+      </geometry>
+      <material name="right_link5_color">
+        <color rgba="0.31 0.47 0.59 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-5.3386168319403e-08 -1.9985901913433e-06 -4.9421761696422e-06" rpy="-1.3464101127347e-06 -8.4580724646344e-08 -3.1415923379301" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link5.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="right_joint5" type="revolute">
+    <origin xyz="0 -0.474 0" rpy="1.570796 0 0" />
+    <parent link="right_link4" />
+    <child link="right_link5" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.96705972839" upper="2.96705972839" effort="204" velocity="3.142" />
+  </joint>
+  <link name="right_link6">
+    <visual>
+      <origin xyz="-5.3386168319403e-08 4.942175516609e-06 -1.9985918067178e-06" rpy="1.0196150859023e-06 -3.156598666898e-07 8.4580827878714e-08" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link6.stl" />
+      </geometry>
+      <material name="right_link6_color">
+        <color rgba="0.31 0.47 0.59 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-5.3386168319403e-08 4.942175516609e-06 -1.9985918067178e-06" rpy="1.0196150859023e-06 -3.156598666898e-07 8.4580827878714e-08" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link6.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="right_joint6" type="revolute">
+    <origin xyz="0 0 0" rpy="-1.570796 0 0" />
+    <parent link="right_link5" />
+    <child link="right_link6" />
+    <axis xyz="0 0 1" />
+    <limit lower="-1.919862177194" upper="1.919862177194" effort="107" velocity="3.142" />
+  </joint>
+  <link name="right_link7">
+    <visual>
+      <origin xyz="-5.3386168319403e-08 -1.9985901913433e-06 -4.9421761696422e-06" rpy="1.3464101127728e-06 8.4580724646344e-08 3.1565989444564e-07" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link7.stl" />
+      </geometry>
+      <material name="right_link7_color">
+        <color rgba="0.31 0.47 0.59 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-5.3386168319403e-08 -1.9985901913433e-06 -4.9421761696422e-06" rpy="1.3464101127728e-06 8.4580724646344e-08 3.1565989444564e-07" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_link7.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="right_joint7" type="revolute">
+    <origin xyz="0 0 0" rpy="1.570796 0 0" />
+    <parent link="right_link6" />
+    <child link="right_link7" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.96705972839" upper="2.96705972839" effort="36" velocity="3.142" />
+  </joint>
+  <link name="left_link1">
+    <inertial>
+      <origin xyz="0.016713766493911 -8.2601747794794e-06 -0.012791721581355" rpy="0 -3.0610039996048e-06 1.5707963267949" />
+      <mass value="12.08176792617" />
+      <inertia ixx="0.05256190789318" ixy="0.0006342744419892" ixz="8.318747693823e-06" iyy="0.05343151346443" iyz="-0.003359481392288" izz="0.04080420454571" />
+    </inertial>
+    <visual>
+      <origin xyz="2.9073319973705e-08 -1.5782061426606e-06 6.8723460565634e-06" rpy="0 -3.0610039996048e-06 1.5707963267949" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link1.stl" />
+      </geometry>
+      <material name="left_link1_color">
+        <color rgba="0.4 0.55 0.66 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="2.9073319973705e-08 -1.5782061426606e-06 6.8723460565634e-06" rpy="0 -3.0610039996048e-06 1.5707963267949" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link1.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="left_joint1" type="revolute">
+    <origin xyz="0.266 -0.43659 0.24817" rpy="1.832593 0 0" />
+    <parent link="arm_carriage" />
+    <child link="left_link1" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.96705972839" upper="2.96705972839" effort="647" velocity="1.309" />
+  </joint>
+  <link name="left_link2">
+    <inertial>
+      <origin xyz="0.00048111673313383 0.16903128907175 1.3330618579762e-05" rpy="0 1.5707963267946 0" />
+      <mass value="9.001704067435" />
+      <inertia ixx="0.03855722128181" ixy="4.90809549149e-06" ixz="-9.773924542538e-07" iyy="0.03028364118562" iyz="-9.705646024764e-05" izz="0.04734694054595" />
+    </inertial>
+    <visual>
+      <origin xyz="2.9082632524435e-08 6.229716847217e-06 3.3031050470367e-06" rpy="0 1.5707963267946 0" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link2.stl" />
+      </geometry>
+      <material name="left_link2_color">
+        <color rgba="0.4 0.55 0.66 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="2.9082632524435e-08 6.229716847217e-06 3.3031050470367e-06" rpy="0 1.5707963267946 0" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link2.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="left_joint2" type="revolute">
+    <origin xyz="0 0 0" rpy="1.309 0 0" />
+    <parent link="left_link1" />
+    <child link="left_link2" />
+    <axis xyz="1 0 0" />
+    <limit lower="-1.605702911835" upper="2.129301687433" effort="647" velocity="1.309" />
+  </joint>
+  <link name="left_link3">
+    <inertial>
+      <origin xyz="1.7695375830709e-06 0.0036392734846268 -0.025511681736918" rpy="3.1415889803851 0 -3.1415926535897" />
+      <mass value="11.22764247542" />
+      <inertia ixx="0.0873413719052" ixy="-2.973717154788e-06" ixz="-6.04286994454e-06" iyy="0.08257683319975" iyz="-0.001156534425101" izz="0.0388615532509" />
+    </inertial>
+    <visual>
+      <origin xyz="2.9082632524435e-08 -3.3031277770768e-06 6.2297497142039e-06" rpy="3.1415889803851 0 -3.1415926535897" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link3.stl" />
+      </geometry>
+      <material name="left_link3_color">
+        <color rgba="0.4 0.55 0.66 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="2.9082632524435e-08 -3.3031277770768e-06 6.2297497142039e-06" rpy="3.1415889803851 0 -3.1415926535897" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link3.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="left_joint3" type="revolute">
+    <origin xyz="0 0.506 0" rpy="-1.5708 0 0" />
+    <parent link="left_link2" />
+    <child link="left_link3" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.96705972839" upper="2.96705972839" effort="484" velocity="1.309" />
+  </joint>
+  <link name="left_link4">
+    <inertial>
+      <origin xyz="-3.6075417076725e-06 0.16736350526792 -0.00030820795407802" rpy="-3.9999994896345e-06 0 3.1415926535898" />
+      <mass value="4.616" />
+      <inertia ixx="0.0313104951391" ixy="-3.384295350596e-07" ixz="0.000693553399828" iyy="0.01686913544625" iyz="-0.00106952106937" izz="0.03839680152758" />
+    </inertial>
+    <visual>
+      <origin xyz="2.9082632524435e-08 6.229748634734e-06 3.3031298130037e-06" rpy="-3.9999994896345e-06 0 3.1415926535898" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link4.stl" />
+      </geometry>
+      <material name="left_link4_color">
+        <color rgba="0.4 0.55 0.66 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="2.9082632524435e-08 6.229748634734e-06 3.3031298130037e-06" rpy="-3.9999994896345e-06 0 3.1415926535898" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link4.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="left_joint4" type="revolute">
+    <origin xyz="0 0 0" rpy="1.570796 0 0" />
+    <parent link="left_link3" />
+    <child link="left_link4" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.530727415392" upper="2.530727415392" effort="459" velocity="1.749" />
+  </joint>
+  <link name="left_link5">
+    <visual>
+      <origin xyz="-2.9084790575951e-08 5.1991275351604e-06 6.2297465315275e-06" rpy="3.6732044896848e-06 3.4640999979629e-07 3.1415926535898" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link5.stl" />
+      </geometry>
+      <material name="left_link5_color">
+        <color rgba="0.4 0.55 0.66 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-2.9084790575951e-08 5.1991275351604e-06 6.2297465315275e-06" rpy="3.6732044896848e-06 3.4640999979629e-07 3.1415926535898" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link5.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="left_joint5" type="revolute">
+    <origin xyz="0 0.474 0" rpy="1.570796 0 -3.1415923071796" />
+    <parent link="left_link4" />
+    <child link="left_link5" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.96705972839" upper="2.96705972839" effort="204" velocity="3.142" />
+  </joint>
+  <link name="left_link6">
+    <visual>
+      <origin xyz="-2.9084790575951e-08 6.2297482306128e-06 -5.1991254992334e-06" rpy="3.1415893071801 0 3.4641000001834e-07" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link6.stl" />
+      </geometry>
+      <material name="left_link6_color">
+        <color rgba="0.4 0.55 0.66 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-2.9084790575951e-08 6.2297482306128e-06 -5.1991254992334e-06" rpy="3.1415893071801 0 3.4641000001834e-07" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link6.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="left_joint6" type="revolute">
+    <origin xyz="0 0 0" rpy="1.570796 0 0" />
+    <parent link="left_link5" />
+    <child link="left_link6" />
+    <axis xyz="0 0 -1" />
+    <limit lower="-1.919862177194" upper="1.919862177194" effort="107" velocity="3.142" />
+  </joint>
+  <link name="left_link7">
+    <visual>
+      <origin xyz="-2.9084790575951e-08 5.1991275351604e-06 6.2297465315275e-06" rpy="-3.6732044895943e-06 -3.4640999957425e-07 0" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link7.stl" />
+      </geometry>
+      <material name="left_link7_color">
+        <color rgba="0.4 0.55 0.66 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin xyz="-2.9084790575951e-08 5.1991275351604e-06 6.2297465315275e-06" rpy="-3.6732044895943e-06 -3.4640999957425e-07 0" />
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_link7.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="left_joint7" type="revolute">
+    <origin xyz="0 0 0" rpy="-1.570796 0 0" />
+    <parent link="left_link6" />
+    <child link="left_link7" />
+    <axis xyz="0 0 1" />
+    <limit lower="-2.96705972839" upper="2.96705972839" effort="36" velocity="3.142" />
+  </joint>
+  <link name="arm_carriage" />
+  <joint name="arm_carriage_to_updown_link" type="fixed">
+    <origin xyz="-0.00299997092668 -5.1430331207231e-06 0.41290099999824" rpy="-3.1415923071796 0 0" />
+    <parent link="arm_carriage" />
+    <child link="updown_link" />
+  </joint>
+  <link name="base_footprint" />
+  <joint name="base_footprint_to_base_link" type="fixed">
+    <origin xyz="0.074783 0 0.37" rpy="0 0 0" />
+    <parent link="base_footprint" />
+    <child link="base_link" />
+  </joint>
+  <link name="left_tool_link">
+    <inertial>
+      <origin xyz="-9.8986707358194e-08 0.061206226130344 -5.7375206461339e-06" rpy="0 0 0" />
+      <mass value="3.3419308479168" />
+      <inertia ixx="0.014103628664326" ixy="-6.0136944432862e-09" ixz="3.7706331168402e-05" iyy="0.034140003029237" iyz="-2.199617080355e-08" izz="0.027121801812449" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_tool_link.stl" />
+      </geometry>
+      <material name="suction_tool">
+        <color rgba="0.28 0.34 0.40 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/left_tool_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="left_tool_fixed" type="fixed">
+    <origin xyz="0 0 0.0987" rpy="1.570796 0 0" />
+    <parent link="left_link7" />
+    <child link="left_tool_link" />
+  </joint>
+  <link name="left_ft_sensor_link" />
+  <joint name="left_ft_sensor_fixed" type="fixed">
+    <origin xyz="0 -0.0071999999999999 0" rpy="-1.570796 0 0" />
+    <parent link="left_tool_link" />
+    <child link="left_ft_sensor_link" />
+  </joint>
+  <link name="left_tool0" />
+  <joint name="left_tool0_fixed" type="fixed">
+    <origin xyz="0 0 0.2342" rpy="0 0 -1.570796" />
+    <parent link="left_link7" />
+    <child link="left_tool0" />
+  </joint>
+  <link name="right_tool_link">
+    <inertial>
+      <origin xyz="-2.5350934232037e-08 -0.061195054207303 -2.2228336732e-06" rpy="0 0 0" />
+      <mass value="3.3419308479168" />
+      <inertia ixx="0.014103628640521" ixy="-9.3220863955747e-10" ixz="3.7702221855918e-05" iyy="0.034140003029297" iyz="8.6356016732863e-09" izz="0.027121801836194" />
+    </inertial>
+    <visual>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_tool_link.stl" />
+      </geometry>
+      <material name="suction_tool">
+        <color rgba="0.28 0.34 0.40 1" />
+      </material>
+    </visual>
+    <collision>
+      <geometry>
+        <mesh filename="package://alfav3_mobile_1124_compat/meshes/right_tool_link.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="right_tool_fixed" type="fixed">
+    <origin xyz="0 0 0.0987" rpy="-1.570796 0 0" />
+    <parent link="right_link7" />
+    <child link="right_tool_link" />
+  </joint>
+  <link name="right_ft_sensor_link" />
+  <joint name="right_ft_sensor_fixed" type="fixed">
+    <origin xyz="0 0.0072000000000001 0" rpy="1.570796 0 0" />
+    <parent link="right_tool_link" />
+    <child link="right_ft_sensor_link" />
+  </joint>
+  <link name="right_tool0" />
+  <joint name="right_tool0_fixed" type="fixed">
+    <origin xyz="0 0 0.2342" rpy="0 0 -1.570796" />
+    <parent link="right_link7" />
+    <child link="right_tool0" />
+  </joint>
+  <link name="head_camera_left" />
+  <joint name="head_camera_left_fixed" type="fixed">
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <parent link="Leye_link" />
+    <child link="head_camera_left" />
+  </joint>
+  <link name="head_mid360" />
+  <joint name="head_mid360_fixed" type="fixed">
+    <origin xyz="0 0 0" rpy="0 0 0" />
+    <parent link="mid360_Link" />
+    <child link="head_mid360" />
+  </joint>
+</robot>

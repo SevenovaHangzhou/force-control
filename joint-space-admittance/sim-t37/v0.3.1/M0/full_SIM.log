@@ -1,0 +1,8 @@
+Traceback (most recent call last):
+  File "<local-path>.py", line 133, in <module>
+    cal,contract,params=calibration(W);rms=next(x for key,x in W.report.items() if key.startswith('B2 �궨��'))
+                        ^^^^^^^^^^^^^^
+  File "<local-path>.py", line 234, in calibration
+    assert np.all(np.abs(conv - true[SENSOR]) < 0.4)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError

@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "side": "left",
+  "notes": [
+    "候选配置，不是准入配置。范围是左臂 J3–J6；通道契约尚未标定，所以四个关节都停在 RAW_ONLY，链只会输出 UNKNOWN。",
+    "每补一项证据改一处，改完整份配置的哈希会变，parameters_hash 随之改变。"
+  ],
+  "model": {
+    "urdf": "../fixtures/alfav3_mobile_1124_compat.urdf",
+    "urdf_sha256": "23a994041f5d4b164729fe13a192c7ec2bd76649b35b7c33289b62dac82db5a7",
+    "wrench_frame": "left_ft_sensor_link",
+    "inertial_fallback": {
+      "urdf": "../fixtures/unified_20261112_r2_robot_alfav3_mobile.urdf",
+      "urdf_sha256": "2391196b0a886b97d3c119c7ffd6b45a74d233bcd4856b049601fdc26860050e",
+      "links": [
+        "left_link5",
+        "left_link6",
+        "left_link7"
+      ],
+      "source": "unified-20261112-r2；新版总装模型缺这三个连杆的质量，借它作重力辨识的先验"
+    },
+    "gravity_params": null,
+    "gravity_params_source": null
+  },
+  "channel_contract": {
+    "path": "../fixtures/channel_contract_v3_pdo_verified.json",
+    "sha256": "f17bca9238d871d04d16ee18d90bbb22d8c30b07deb9306a23c84ed655f7a2c6"
+  },
+  "timing": {
+    "nominal_period_s": 0.02,
+    "max_age_s": 0.05,
+    "future_tolerance_s": 0.005,
+    "max_gap_s": 0.05,
+    "wrench_sync_tolerance_s": 0.002,
+    "min_valid_samples": 16,
+    "stuck_timeout_s": 2.0,
+    "health_latch_cycles": 25
+  },
+  "observer": {
+    "gain_rad_s": 15.0
+  },
+  "regimes": {
+    "static_velocity_rad_s": 0.01,
+    "low_speed_velocity_rad_s": 0.2
+  },
+  "detector": {
+    "t2_ratio": 3.0,
+    "off_ratio": 0.6,
+    "debounce": 2,
+    "load_coef": 0.03,
+    "wrist_on_N": 6.0,
+    "wrist_off_N": 4.0
+  },
+  "validity": {
+    "q_min_rad": null,
+    "q_max_rad": null,
+    "temperature_range_c": null
+  },
+  "evidence": {
+    "left_joint3": {
+      "in_scope": true,
+      "block_average_verified": false,
+      "sample_rate_hz": null,
+      "samples_per_block": null,
+      "resolution_nm": null,
+      "thresholds": {
+        "STATIC": null,
+        "LOW_SPEED": null
+      },
+      "baseline_report": null,
+      "shadow_report": null,
+      "stop_test_report": null,
+      "yield_test_report": null,
+      "max_level": "RAW_ONLY"
+    },
+    "left_joint4": {
+      "in_scope": true,
+      "block_average_verified": false,
+      "sample_rate_hz": null,
+      "samples_per_block": null,
+      "resolution_nm": null,
+      "thresholds": {
+        "STATIC": null,
+        "LOW_SPEED": null
+      },
+      "baseline_report": null,
+      "shadow_report": null,
+      "stop_test_report": null,
+      "yield_test_report": null,
+      "max_level": "RAW_ONLY"
+    },
+    "left_joint5": {
+      "in_scope": true,
+      "block_average_verified": false,
+      "sample_rate_hz": null,
+      "samples_per_block": null,
+      "resolution_nm": null,
+      "thresholds": {
+        "STATIC": null,
+        "LOW_SPEED": null
+      },
+      "baseline_report": null,
+      "shadow_report": null,
+      "stop_test_report": null,
+      "yield_test_report": null,
+      "max_level": "RAW_ONLY"
+    },
+    "left_joint6": {
+      "in_scope": true,
+      "block_average_verified": false,
+      "sample_rate_hz": null,
+      "samples_per_block": null,
+      "resolution_nm": null,
+      "thresholds": {
+        "STATIC": null,
+        "LOW_SPEED": null
+      },
+      "baseline_report": null,
+      "shadow_report": null,
+      "stop_test_report": null,
+      "yield_test_report": null,
+      "max_level": "RAW_ONLY"
+    }
+  },
+  "response": {
+    "null_yield_admitted": false,
+    "permit_cap": "NONE",
+    "yield": {}
+  }
+}
