@@ -2,9 +2,9 @@
 
 `rpz-stability-motion-dba3589a.patch` 面向 12 月 10 日现场版本 dba3589a 的 `deployment/`。补丁覆盖 `force_contact.py`、`rpz_stability.py`、`force_control.json`、`admittance_exec.py`、`executor_process.py` 和 `node.py`。从对应工作区进行 `git apply --check` 后应用。
 
-本补丁在两侧启用 0.2 s 标准差滑窗，最长等待 2 s。逐轴阈值为 2.0 N 和 0.20 N·m，取首个合格窗口的均值。实机复测待完成。 [版本说明](../docs/versions/r2.4-field.md)
+本补丁在两侧启用 0.2 s 标准差滑窗，最长等待 2 s。逐轴阈值为 2.0 N 和 0.20 N·m，取首个合格窗口的均值。实机复测待完成。 [版本说明](../docs/versions/r2.4.md)
 
-每侧每次去皮的六轴统计写入 `~/.local/state/la77-rpz-tare/`，文件名随 `tare_stats_file` 返回。 [统计字段和结局](../docs/versions/r2.4.1-field.md)
+每侧每次去皮的六轴统计写入 `~/.local/state/la77-rpz-tare/`，文件名随 `tare_stats_file` 返回。 [统计字段和结局](../docs/versions/r2.4.md#每次去皮的六轴记录)
 
 ## 输入与诊断
 

@@ -5,7 +5,7 @@
 | 分类 | 模块 | 代码与更新记录 |
 | --- | --- | --- |
 | 传感器与净力 | 双臂 LA77 净力节点。同步读取六维力和关节反馈，按臂补偿工具重力、管理零偏并发布 ROS 2 净力。 | [源码与接入](la77-dual-net-wrench/) · [更新记录](la77-dual-net-wrench/CHANGELOG.md) · [最新工程版](https://github.com/SevenovaHangzhou/force-control/releases/tag/la77-v0.2.0) |
-| 贴合与运控接入 | RPZ 执行流。包含箱体贴合、RPZ 接口、运行配置和双臂联调资料。 | [源码与接入](rpz/) · [更新记录](rpz/CHANGELOG.md) · [r2.3 发布](https://github.com/SevenovaHangzhou/force-control/releases/tag/rpz-2.0-r2.3) · [r2.4.1-field 候选](rpz/docs/versions/r2.4.1-field.md) |
+| 贴合与运控接入 | RPZ 执行流。包含箱体贴合、RPZ 接口、运行配置和双臂联调资料。 | [源码与接入](rpz/) · [更新记录](rpz/CHANGELOG.md) · [r2.4 最新发布](https://github.com/SevenovaHangzhou/force-control/releases/tag/rpz-2.0-r2.4) · [版本说明](rpz/docs/versions/r2.4.md) |
 
 ## 版本和后续归档
 
