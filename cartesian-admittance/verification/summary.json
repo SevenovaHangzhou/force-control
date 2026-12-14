@@ -1,0 +1,87 @@
+{
+  "source": "Runtime-LOG (local segment omitted)",
+  "cpu_pct": 19.14253879825102,
+  "gaps": 0,
+  "duration": 120,
+  "mode": "real sampling and r6 native processing; virtual force, qualification and plant; no actuator",
+  "sides": {
+    "left": {
+      "samples": 59999,
+      "active": 59497,
+      "final": "ACTIVE",
+      "reason": "",
+      "hz": 499.99151138199034,
+      "rx": [
+        1.0025,
+        2.5971,
+        4.5049,
+        0
+      ],
+      "net": [
+        1.0606,
+        2.6509,
+        4.558,
+        0
+      ],
+      "target": [
+        1.0962,
+        2.6871,
+        4.5904,
+        0
+      ],
+      "feedback": [
+        3.0708,
+        4.7121,
+        6.5474,
+        0
+      ],
+      "target_gap": [
+        1.9662,
+        3.8977,
+        5.8357,
+        0
+      ],
+      "peak_mm": 11.517087,
+      "virtual_plant_peak_mm": 11.503467
+    },
+    "right": {
+      "samples": 59999,
+      "active": 59496,
+      "final": "ACTIVE",
+      "reason": "",
+      "hz": 499.99586926726727,
+      "rx": [
+        0.9522,
+        2.5798,
+        4.1842,
+        0
+      ],
+      "net": [
+        1.0786,
+        2.7611,
+        4.4842,
+        0
+      ],
+      "target": [
+        1.1105,
+        2.8007,
+        4.5136,
+        0
+      ],
+      "feedback": [
+        3.0727,
+        4.7989,
+        6.4706,
+        0
+      ],
+      "target_gap": [
+        1.9752,
+        3.8945,
+        5.9959,
+        0
+      ],
+      "peak_mm": 11.516701,
+      "virtual_plant_peak_mm": 11.503223
+    }
+  }
+}

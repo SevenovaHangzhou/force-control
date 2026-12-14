@@ -1,0 +1,11 @@
+__pycache__/
+*.npy
+*.bin
+*.csv
+*.urdf
+simulation/plant.xml
+simulation/core.py
+simulation/mesh_hashes.json
+record-*/
+verification/rx-*/
+verification/independent-*/
