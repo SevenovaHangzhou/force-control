@@ -2,6 +2,8 @@
 
 三代机力控代码、接口和版本资料集中维护于此。
 
+当前双臂力控入口　[r6 双 A10 净力](la77-dual-net-wrench/r6/) · [标定与版本记录](la77-dual-net-wrench/CHANGELOG.md)
+
 | 分类 | 模块 | 代码与更新记录 |
 | --- | --- | --- |
 | 传感器与净力 | 双臂 LA77 净力节点。同步读取六维力和关节反馈，按臂补偿工具重力、管理零偏并发布 ROS 2 净力。 | [源码与接入](la77-dual-net-wrench/) · [更新记录](la77-dual-net-wrench/CHANGELOG.md) · [最新工程版](https://github.com/SevenovaHangzhou/force-control/releases/tag/la77-v0.2.0) |

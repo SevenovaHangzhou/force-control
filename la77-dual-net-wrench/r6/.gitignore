@@ -1,0 +1,8 @@
+/a10/
+/.work/
+/src/la77_net_wrench/config/
+__pycache__/
+*.so
+*.pyc
+*.csv
+*.jsonl
