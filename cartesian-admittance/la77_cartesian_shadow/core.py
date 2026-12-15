@@ -23,6 +23,7 @@ class Parameters:
 
 # Return-mode predictions only. Motion constraints belong to the executor.
 LINEAR = Parameters(6., 140., 350., 7.)
+RETURN_LINEAR = Parameters(6., 100., 350., 7.)
 ANGULAR = Parameters(.18, 4., 18., 1.2)
 
 
@@ -42,7 +43,8 @@ def step(pos, velocity, load, p, dt):
 
 
 class Channel:
-    def __init__(self, side):
+    def __init__(self, side, *, linear=LINEAR):
+        self.linear = linear
         self.side = side
         self.frame = side+'_ft_sensor_link'
         self.state = 'STANDBY'
@@ -106,7 +108,7 @@ class Channel:
                 return False
             self.state, self.v = 'EXIT', ZERO
         elif action == 'reset' and self.state in ('FAULT', 'EXIT'):
-            self.__init__(self.side)
+            self.__init__(self.side, linear=self.linear)
         elif action == 'freeze' and self.state == 'ACTIVE' and self.healthy(now):
             self.state, self.v = 'FROZEN', ZERO
         elif action == 'activate' and self.state == 'STANDBY' and self.healthy(now):
@@ -154,7 +156,7 @@ class Channel:
             return
         alpha = -math.expm1(-2*math.pi*20*dt)
         self.filtered = tuple(y+alpha*(u-y) for u,y in zip(tool_wrench(s),self.filtered))
-        xyz, v = step(self.x[:3], self.v[:3], self.filtered[:3], LINEAR, dt)
+        xyz, v = step(self.x[:3], self.v[:3], self.filtered[:3], self.linear, dt)
         rpy, w = step(self.x[3:], self.v[3:], self.filtered[3:], ANGULAR, dt)
         self.x, self.v = xyz+rpy, v+w
         return self.x

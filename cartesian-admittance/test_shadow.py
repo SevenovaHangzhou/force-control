@@ -42,6 +42,22 @@ def sensor(axis, amp):
 
 
 class Tests(unittest.TestCase):
+    def test_return_profile(self):
+        from la77_cartesian_shadow.core import RETURN_LINEAR
+        r = Rig()
+        r.c = Channel('left',linear=RETURN_LINEAR)
+        r.start()
+        for _ in range(500):
+            x = r.tick(sensor(0,20))
+        self.assertGreater(x[0], .035)
+        for _ in range(500):
+            x = r.tick()
+        self.assertLess(math.hypot(*x[:3]),.001)
+        self.assertTrue(r.c.command('exit',r.t))
+        self.assertTrue(r.c.command('reset',r.t))
+        self.assertEqual(r.c.linear.damping,100)
+        self.assertEqual(Rig().c.linear.damping,140)
+
     def test_lever(self):
         self.assertEqual(tool_wrench((10,0,0,0,1.172,0)),(0,10,0,0,0,0))
         self.assertEqual(tool_wrench((0,10,0,-1.172,0,0)),(-10,0,0,0,0,0))

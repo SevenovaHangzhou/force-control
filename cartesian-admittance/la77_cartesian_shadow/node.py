@@ -13,7 +13,7 @@ from diagnostic_msgs.msg import DiagnosticArray
 from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 from geometry_msgs.msg import WrenchStamped, TransformStamped
-from .core import Channel, ARMS
+from .core import Channel, ARMS, LINEAR, RETURN_LINEAR
 from .model import check_model, quaternion
 
 
@@ -31,7 +31,9 @@ def check_cpu():
 class Shadow(Node):
     def __init__(self):
         super().__init__('la77_cartesian_shadow')
-        self.channels = {s:Channel(s) for s in ARMS}
+        self.profile = os.getenv('LA77_SHADOW_PROFILE', 'baseline')
+        linear = {'baseline': LINEAR, 'return_100': RETURN_LINEAR}[self.profile]
+        self.channels = {s:Channel(s, linear=linear) for s in ARMS}
         self.output = {}
         self.messages = {}
         self.count = dict.fromkeys(ARMS, 0)
@@ -119,7 +121,7 @@ class Shadow(Node):
                            flags={k:v[0] for k,v in ch.status.items()}, delta_m_rad=ch.x,
                            ready=ch.ready_since is not None and ch.state=='STANDBY'
                            and time.monotonic()-ch.ready_since>=1. and ch.healthy(time.monotonic()))
-        self.health.publish(String(data=json.dumps(dict(shadow_only=True, arms=data,
+        self.health.publish(String(data=json.dumps(dict(shadow_only=True, arms=data, profile=self.profile,
                                                        process_cpu_pct=cpu_pct))))
 
 
