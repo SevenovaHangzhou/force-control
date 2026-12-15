@@ -1,5 +1,7 @@
 # 双臂 LA77 净力节点
 
+[返回净力与贴合全程源码地图](../README.md) · [查看接入差异](../README.md#compatibility)
+
 **双 A10 实测融合版**　[r6 代码与运行说明](r6/) · [版本记录](CHANGELOG.md)。下方为历史工程版本。
 
 ROS 2 C++ 节点按臂读取同步六维力和关节反馈，输出传感器坐标系下扣除工具重力与会话零偏后的有符号三轴力、三轴力矩。左右臂分别维护零偏、采样许可和记录。
@@ -11,7 +13,7 @@ ROS 2 C++ 节点按臂读取同步六维力和关节反馈，输出传感器坐�
 
 [版本记录](CHANGELOG.md) · [双臂标定档案](profiles/README.md) · [ROS 2 源码](integ_wrench_compensation/)
 
-## 数据链
+## 历史 C++ 版本数据链（v0.2.0）
 
 ```mermaid
 flowchart LR
@@ -26,7 +28,7 @@ flowchart LR
   I --> E
 ```
 
-## 构建与运行资源
+## 历史 C++ 版本构建与运行资源
 
 在 ROS 2 工作区的 `src` 中放入本仓库，加载团队的运行域与消息包环境，再在工作区根目录构建。
 
@@ -35,7 +37,7 @@ colcon build --packages-select integ_wrench_compensation
 source install/setup.bash
 ```
 
-部署目录按 [双臂标定档案](profiles/README.md) 放置实际运行模型。双臂启动示例中的 `REPO_ROOT` 指本仓库根目录，`LA77_PROFILES` 指准备好的部署资源目录，`LA77_READINESS_NAME` 取当前运行域发布的名称。
+部署目录按 [双臂标定档案](profiles/README.md) 放置实际运行模型。双臂启动示例中的 `REPO_ROOT` 指本模块目录 `la77-rpz/la77-dual-net-wrench/`，`LA77_PROFILES` 指准备好的部署资源目录，`LA77_READINESS_NAME` 取当前运行域发布的名称。
 
 ```bash
 ros2 launch integ_wrench_compensation dual_trial.launch.py \
