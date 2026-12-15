@@ -13,25 +13,17 @@ def tool_wrench(s):
     return -y, x, z, -b + .1172*x, a + .1172*y, c
 
 
-def limit(v, cap):
-    n = math.hypot(*v)
-    return tuple(x*cap/n for x in v) if n > cap else v
-
-
 @dataclass(frozen=True)
 class Parameters:
     mass: float
     damping: float
     stiffness: float
     deadband: float
-    speed: float
-    accel: float
-    travel: float
 
 
-# Shadow tuning only. Translation and rotation use independent radial bounds.
-LINEAR = Parameters(6., 140., 350., 7., .03, .12, .03)
-ANGULAR = Parameters(.18, 4., 18., 1.2, .10, .5, math.radians(3))
+# Return-mode predictions only. Motion constraints belong to the executor.
+LINEAR = Parameters(6., 140., 350., 7.)
+ANGULAR = Parameters(.18, 4., 18., 1.2)
 
 
 def step(pos, velocity, load, p, dt):
@@ -41,15 +33,11 @@ def step(pos, velocity, load, p, dt):
     mass, damping, stiffness = p.mass, p.damping, p.stiffness
     px, py, pz = pos
     vx, vy, vz = velocity
-    ax, ay, az = limit(((load[0]*gain-damping*vx-stiffness*px)/mass,
-                        (load[1]*gain-damping*vy-stiffness*py)/mass,
-                        (load[2]*gain-damping*vz-stiffness*pz)/mass), p.accel)
-    v = limit((vx+ax*dt, vy+ay*dt, vz+az*dt), p.speed)
+    ax = (load[0]*gain-damping*vx-stiffness*px)/mass
+    ay = (load[1]*gain-damping*vy-stiffness*py)/mass
+    az = (load[2]*gain-damping*vz-stiffness*pz)/mass
+    v = vx+ax*dt, vy+ay*dt, vz+az*dt
     x = px+v[0]*dt, py+v[1]*dt, pz+v[2]*dt
-    if math.hypot(*x) > p.travel:
-        x = limit(x, p.travel)
-        outward = max(0., sum(i*j for i,j in zip(x,v))/(p.travel**2))
-        v = tuple(u-outward*r for u,r in zip(v,x))
     return x, v
 
 

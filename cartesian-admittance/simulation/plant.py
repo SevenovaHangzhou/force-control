@@ -3,8 +3,10 @@ os.environ['OPENBLAS_NUM_THREADS']='1'
 import numpy as np, mujoco as mj
 from scipy.spatial.transform import Rotation as R
 from pathlib import Path
-from core import Channel, ARMS
+import sys
 P=Path(__file__).resolve().parent
+sys.path.insert(0, str(P.parent))
+from la77_cartesian_shadow.core import Channel, ARMS
 m=mj.MjModel.from_xml_path(str(P/'plant.xml'))
 Q=np.array([-.00054795,.74344139,-1.21291142,.36995302,-2.36626124,-.06871755,1.54840979,1.23725138,-.82908066,1.50985654,-.21725003,2.36505083,-.03393932,-1.55492921,-1.57071244])
 names=[m.joint(i).name for i in range(15)]

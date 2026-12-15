@@ -110,12 +110,28 @@ class Tests(unittest.TestCase):
         self.assertEqual(b.tick(),ZERO)
         self.assertEqual(a.c.state,'FAULT')
 
-    def test_diagonal_limits(self):
+    def test_diagonal_return_equilibrium(self):
         r=Rig().start()
-        for _ in range(1200):
-            x=r.tick((14,14,14,3,3,3))
-            self.assertLessEqual(math.hypot(*x[:3]),.030001)
-            self.assertLessEqual(math.hypot(*x[3:]),math.radians(3.001))
+        load=(14,14,14,3,3,3)
+        for _ in range(2000):
+            x=r.tick(load)
+        w=tool_wrench(load)
+        self.assertGreater(math.hypot(*x[:3]),.03)
+        self.assertGreater(math.hypot(*x[3:]),math.radians(3))
+        self.assertAlmostEqual(math.hypot(*x[:3]),(math.hypot(*w[:3])-7)/350,5)
+        self.assertAlmostEqual(math.hypot(*x[3:]),(math.hypot(*w[3:])-1.2)/18,5)
+        for _ in range(2000):
+            x=r.tick()
+        self.assertLess(math.hypot(*x),1e-5)
+
+    def test_unclipped_step(self):
+        from la77_cartesian_shadow.core import step, LINEAR, ANGULAR
+        for p,force in [(LINEAR,20.),(ANGULAR,3.)]:
+            pos,vel=(.04,0,0),(.15,0,0)
+            x,v=step(pos,vel,(force,0,0),p,.002)
+            a=(force-p.deadband-p.damping*.15-p.stiffness*.04)/p.mass
+            self.assertAlmostEqual(v[0],.15+.002*a)
+            self.assertAlmostEqual(x[0],.04+.002*v[0])
 
     def test_hold_for_one_second(self):
         r = Rig()

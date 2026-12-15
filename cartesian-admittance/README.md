@@ -1,6 +1,6 @@
-# LA77 双臂独立笛卡尔导纳 · v0.1.0 影子版
+# LA77 双臂独立笛卡尔导纳 · 回位模式（影子计算）
 
-2026-12-14 | 双 A10 | 上游 r6 | CPU27 | 仅计算预测量
+2026-12-15 | 双 A10 | 上游 r6 | CPU27 | 仅计算预测量
 
 [CPU27 计算优化与复测](verification/cpu27.md)：本地离线基准、两进程 CPU 统计与采集积压诊断。未在现场运行本次候选。
 
@@ -28,11 +28,23 @@
 | 阻尼 | 140 N·s/m | 4 N·m·s/rad |
 | 刚度 | 350 N/m | 18 N·m/rad |
 | 矢量死区 | 7 N | 1.2 N·m |
-| 速度上限 | 30 mm/s | 0.10 rad/s |
-| 积分前加速度限值 | 0.12 m/s² | 0.5 rad/s² |
-| 修正范数上限 | 30 mm | 3° |
 
-到界会投影并去掉外向速度。预测限值不代表真实制动能力。运动时惯性和管线扰动仍存在，禁止据此放行碰撞检测。
+积分按实际时间步计算六维总修正量，不裁剪位移、转角、速度和加速度。释放后弹簧项和阻尼使虚拟目标回到激活时的原点。20 Hz 滤波、输入死区、过载和数据健康检查独立保留。下游必须使用实测位姿反馈，处理限速、制动、关节边界、奇异性及碰撞。实际目标受阻时需冻结或重置参考，防止解除约束后追赶积累的目标差。
+
+## 回位仿真 · 2026-12-15
+
+双臂分别测试 XYZ 与 Roll、Pitch、Yaw 正反方向，每次恒载 1 s，松手后观察约 1.8 s。仿真 TCP 三维位置误差 ≤1 mm 且旋转向量模长 ≤0.1°，持续到记录结束且至少 200 ms，记为回位。此为离线暂定判据。
+
+| 合成输入 | 仿真 TCP 主轴峰值 | 最慢回位 |
+|---|---:|---:|
+| 12 N | 13.35–13.44 mm | 0.992 s |
+| 20 N | 34.62–34.76 mm | 1.331 s |
+| 2 N·m | 2.59–2.64° | 0.626 s |
+| 3 N·m | 5.79–5.87° | 0.759 s |
+
+[48 组逐项结果](simulation/return_trials/return.csv)。使用现场模型生成的本地 plant.xml 与 MuJoCo 4.0.0。仿真执行层通过雅可比求解和单次关节改变量限制追踪，使用理想外力输入与模拟健康标志。未验证真实 Rolling、现场制动、气管和运行时奇异点处理。冻结、过力和失联不属于卸力回位。原 simulation/results.json 和 response.png 仅为旧版历史结果。
+
+本地具备仿真模型与资源后执行 `python simulation/run.py` 和 `python simulation/return_report.py`。
 
 ## 上电后只读检查
 
@@ -70,6 +82,4 @@ ros2 service call /la77_cartesian_shadow/left/activate std_srvs/srv/Trigger '{}'
 
 在包根目录执行 python -B -m unittest 和 python -B replay.py。历史 CSV 可用 python -B replay.py <录制目录> 复算，CSV 回放仅评价信号，模拟健康标志及会话，不构成在线准入记录。
 
-本地 43 项单元测试通过。CPU27 已完成生产域待命测时与隔离 ROS 2 测试。上游为 [双臂 A10 净力节点](../net-wrench-alignment/net-wrench/dual-a10/README.md)。[RPZ 箱面贴合](../net-wrench-alignment/alignment/README.md) 不依赖此预测节点。尚未接管真机运动。详见 [版本及验证记录](CHANGELOG.md)。
-
-500 Hz 合成信号，沿工具 X 轴 12 N 持续 1 s，预测峰值 13.036 mm，释放 3 s 后约 0.0043 mm。绕工具 Y 轴 2 N·m 持续 1 s，预测峰值 2.524°，释放 3 s 后小于 0.000001°。未使用真机逐帧数据。
+本版 44 项核心单元测试通过。旧版 CPU27 已完成生产域待命测时与隔离 ROS 2 测试。上游为 [双臂 A10 净力节点](../net-wrench-alignment/net-wrench/dual-a10/README.md)。[RPZ 箱面贴合](../net-wrench-alignment/alignment/README.md) 不依赖此预测节点。尚未接管真机运动。详见 [版本及验证记录](CHANGELOG.md)。

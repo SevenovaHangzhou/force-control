@@ -1,5 +1,7 @@
 from plant import *
 import json,sys
+OUT=P/'return_trials'
+OUT.mkdir(exist_ok=True)
 D=new()
 d0=distances(D)
 assert d0.min()>0
@@ -35,6 +37,8 @@ def trial(side,axis,sign,mode='normal',wn=75):
         cmd=np.zeros(6)
         if 1200<=i<2200:
             cmd[axis]=sign*(12 if axis<3 else 2)
+            if mode=='extended':
+                cmd[axis]=sign*(20 if axis<3 else 3)
             if mode=='overload' and i>=1650:cmd[axis]=sign*32
         f=cmd[:3]
         mom=cmd[3:]
@@ -74,7 +78,7 @@ def trial(side,axis,sign,mode='normal',wn=75):
     z=a[:,8+axis]*scale*sign
     start=np.flatnonzero(z[1200:2200]>(1 if axis<3 else .1))
     name=side+'_'+str(axis)+'_'+str(sign)+'_'+mode+'_'+str(wn)
-    np.save(P/(name+'.npy'),a)
+    np.save(OUT/(name+'.npy'),a)
     result=dict(name=name,peak=float(z.max()),onset_ms=int(start[0]) if len(start) else None,
         return_error=float(abs(z[-1])),clearance_mm=closest[0]*1e3,pair=pair(closest[1]),
         updown_mm=float(max(a[:,14])*1e3),other_deg=float(np.rad2deg(max(a[:,15]))),
@@ -93,4 +97,8 @@ if __name__=='__main__':
             for mode in ['freeze','loss','overload']:
                 results.append(trial(side,2,1,mode))
             for wn in [45,120]:results.append(trial(side,2,1,wn=wn))
-        (P/'results.json').write_text(json.dumps(results,indent=2))
+        for side in ARMS:
+            for axis in range(6):
+                for sign in [-1,1]:
+                    results.append(trial(side,axis,sign,'extended'))
+        (OUT/'results.json').write_text(json.dumps(results,indent=2))
