@@ -8,7 +8,7 @@
 
 | 模块与职责 | 集成版本（main） | 开发分支 | 版本与验证记录 |
 | --- | --- | --- | --- |
-| 净力节点与导纳贴合 | [架构与源码地图](net-wrench-alignment/) · [双臂净力](net-wrench-alignment/net-wrench/dual-a10/) · [贴合](net-wrench-alignment/alignment/) | [codex/net-wrench-alignment](https://github.com/SevenovaHangzhou/force-control/tree/codex/net-wrench-alignment/net-wrench-alignment) | [接口与验收](net-wrench-alignment/README.md#compatibility) |
+| 净力节点与导纳贴合 | [架构与源码地图](net-wrench-alignment/) · [双臂净力](net-wrench-alignment/net-wrench/dual-a10/) · [RPZ 贴合](net-wrench-alignment/alignment-RPZ/) | [codex/net-wrench-alignment](https://github.com/SevenovaHangzhou/force-control/tree/codex/net-wrench-alignment/net-wrench-alignment) | [接口与验收](net-wrench-alignment/README.md#compatibility) |
 | 末端笛卡尔导纳 · 由净力和净力矩计算末端位姿修正量 | [v0.1.0 影子节点](https://github.com/SevenovaHangzhou/force-control/tree/main/cartesian-admittance) | [codex/cartesian-admittance](https://github.com/SevenovaHangzhou/force-control/tree/codex/cartesian-admittance/cartesian-admittance) | [验证与仿真](cartesian-admittance/CHANGELOG.md) |
 | 关节空间导纳 · 连杆接触估计、关节柔顺与仿真 | [融合候选与 T37](https://github.com/SevenovaHangzhou/force-control/tree/main/joint-space-admittance) | [codex/joint-admittance](https://github.com/SevenovaHangzhou/force-control/tree/codex/joint-admittance/joint-space-admittance) | [更新记录](joint-space-admittance/CHANGELOG.md) · [只读测试台 v0.5](joint-space-admittance/testbench/) |
 
@@ -16,7 +16,7 @@
 
 ## 共享净力输入
 
-双臂 A10 净力节点独立运行。导纳贴合、自由拖动、碰撞检测与关节柔顺分别订阅所需信号，接入进度见[架构图](net-wrench-alignment/)。[箱面贴合项目](net-wrench-alignment/alignment/)保留历史实现和验证记录。
+双臂 A10 净力节点独立运行。导纳贴合、自由拖动、碰撞检测与关节柔顺分别订阅所需信号，接入进度见[架构图](net-wrench-alignment/)。[RPZ 箱面贴合项目](net-wrench-alignment/alignment-RPZ/)保留历史实现和验证记录。
 
 ## 版本
 

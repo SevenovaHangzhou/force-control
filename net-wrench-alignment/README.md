@@ -1,6 +1,6 @@
-# 净力节点与导纳贴合
+# 净力节点与 RPZ 导纳贴合
 
-[独立净力节点](net-wrench/dual-a10/) · [导纳贴合](alignment/) · [源码地图](#source-map) · [接口与验收](#compatibility)
+[独立净力节点](net-wrench/dual-a10/) · [RPZ 导纳贴合](alignment-RPZ/) · [源码地图](#source-map) · [接口与验收](#compatibility)
 
 一套仓库维护同一条感知链。r6 只发布净力和诊断，不接管运动。各业务独立订阅，无需为每个应用另启补偿进程。
 
@@ -29,9 +29,9 @@ flowchart TD
 | 02 同步读取 | [source.py](net-wrench/dual-a10/src/la77_net_wrench/la77_net_wrench/source.py) | 快照时序、传感器计数去重、左右侧数据有效性 |
 | 03 净力计算 | [Python](net-wrench/dual-a10/src/la77_net_wrench/la77_net_wrench/compensation.py) · [C++](net-wrench/dual-a10/src/la77_net_wrench/native/compensation.cpp) | 原始计数除以 10000，再扣除本侧零偏、工具重力及它对传感器原点的力矩。保留方向，尚未补偿惯性 |
 | 04 发布与诊断 | [node.py](net-wrench/dual-a10/src/la77_net_wrench/la77_net_wrench/node.py) · [coverage.py](net-wrench/dual-a10/src/la77_net_wrench/la77_net_wrench/coverage.py) | `WrenchStamped`、源时间戳、`source_valid`、`coverage_supported` 与诊断 |
-| 05 输入契约 | [按侧校验](alignment/python-overlay/admittance_pipeline/net_input.py) · [运行中检查](alignment/python-overlay/admittance_pipeline/node.py) | 唯一来源、序列号、时效、模型、零偏与覆盖 |
-| 06 业务节点 | [贴合源码与控制流程](alignment/) · [自由拖动预测](../cartesian-admittance/) | 各自计算修正，不回写净力 |
-| 07 接入与验收 | [生成配置](alignment/render_a10.py) · [离线测试](alignment/test_net_input.py) | 现场文件仅本地使用 |
+| 05 输入契约 | [按侧校验](alignment-RPZ/python-overlay/admittance_pipeline/net_input.py) · [运行中检查](alignment-RPZ/python-overlay/admittance_pipeline/node.py) | 唯一来源、序列号、时效、模型、零偏与覆盖 |
+| 06 业务节点 | [贴合源码与控制流程](alignment-RPZ/) · [自由拖动预测](../cartesian-admittance/) | 各自计算修正，不回写净力 |
+| 07 接入与验收 | [生成配置](alignment-RPZ/render_a10.py) · [离线测试](alignment-RPZ/test_net_input.py) | 现场文件仅本地使用 |
 
 <a id="compatibility"></a>
 
@@ -40,4 +40,4 @@ flowchart TD
 - `/la77_net_wrench/{side}/external_wrench` 为 WrenchStamped，BEST_EFFORT，深度 8。按侧使用 `left_ft_sensor_link` 或 `right_ft_sensor_link`，保留源时间，单位 N 和 N·m。伴随同侧 `source_valid` 和 `coverage_supported`。共享 `/la77_net_wrench/diagnostics` 按侧名和序列号区分。
 - r6 独占重力与零偏扣除。预热后空载静止、无接触时取得本次零偏，整轮固定，90 分钟过期。贴合只检查预接触 0.2 s 滑窗，原始均值用于统计，不再减一次。旧 C++ 节点缺少 `bias_owner=r6` 时执行桥拒绝建议。
 - 双侧十吸嘴。传感器原点到 tool0 为 117.2 mm。贴合参考点暂沿用原模板 142.7 mm，距 tool0 为 25.5 mm。此处为几何假设，须按实物核实，不能代替压缩量测量。
-- 2026-12-15 开发版已做离线配置与接口校验。上机前按 [应用接入说明](alignment/运控接入接口.md) 重建节点，并验证诊断、反馈同时间戳配对、重复发布与断流处理、当前轴序及停稳交权。历史 r2.4 的现场结果独立保留。
+- 2026-12-15 开发版已做离线配置与接口校验。上机前按 [应用接入说明](alignment-RPZ/运控接入接口.md) 重建节点，并验证诊断、反馈同时间戳配对、重复发布与断流处理、当前轴序及停稳交权。历史 r2.4 的现场结果独立保留。

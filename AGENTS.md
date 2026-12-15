@@ -3,7 +3,7 @@
 用户指定：后续净力、RPZ、笛卡尔导纳和关节空间导纳相关工作统一在本仓库维护，不再在 demo/导纳下新建一套独立维护源码。
 
 - 净力与传感器补偿：`net-wrench-alignment/net-wrench/`。
-- 箱面贴合、侧吸/顶吸及运控适配：`net-wrench-alignment/alignment/`；修改前读取该目录 AGENTS.md。
+- 箱面贴合、侧吸/顶吸及运控适配：`net-wrench-alignment/alignment-RPZ/`；修改前读取该目录 AGENTS.md。
 - 笛卡尔导纳：`cartesian-admittance/`。
 - 关节柔顺与接触估计：`joint-space-admittance/`。
 

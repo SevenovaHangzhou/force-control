@@ -70,6 +70,6 @@ ros2 service call /la77_cartesian_shadow/left/activate std_srvs/srv/Trigger '{}'
 
 在包根目录执行 python -B -m unittest 和 python -B replay.py。历史 CSV 可用 python -B replay.py <录制目录> 复算，CSV 回放仅评价信号，模拟健康标志及会话，不构成在线准入记录。
 
-本地 43 项单元测试通过。CPU27 已完成生产域待命测时与隔离 ROS 2 测试。上游为 [双臂 A10 净力节点](../net-wrench-alignment/net-wrench/dual-a10/README.md)。[RPZ 箱面贴合](../net-wrench-alignment/alignment/README.md) 不依赖此预测节点。尚未接管真机运动。详见 [版本及验证记录](CHANGELOG.md)。
+本地 43 项单元测试通过。CPU27 已完成生产域待命测时与隔离 ROS 2 测试。上游为 [双臂 A10 净力节点](../net-wrench-alignment/net-wrench/dual-a10/README.md)。[RPZ 箱面贴合](../net-wrench-alignment/alignment-RPZ/README.md) 不依赖此预测节点。尚未接管真机运动。详见 [版本及验证记录](CHANGELOG.md)。
 
 500 Hz 合成信号，沿工具 X 轴 12 N 持续 1 s，预测峰值 13.036 mm，释放 3 s 后约 0.0043 mm。绕工具 Y 轴 2 N·m 持续 1 s，预测峰值 2.524°，释放 3 s 后小于 0.000001°。未使用真机逐帧数据。
