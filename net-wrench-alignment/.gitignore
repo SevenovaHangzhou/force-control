@@ -1,0 +1,5 @@
+# Local calibration kept outside the maintained package
+/la77-dual-net-wrench/
+/alignment/active-model/*.json
+/alignment/active-model/*.urdf
+/alignment/active-model/*.yaml

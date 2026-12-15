@@ -20,7 +20,7 @@
 
 ## 离线复测
 
-在 [净力节点目录](../../la77-rpz/net-wrench/dual-a10/README.md)，使用系统 Python 3.10、NumPy、C++17 开发环境和 ROS 2 Humble。脚本在临时目录构建本次源码，退出时清理构建产物，不加载现场模型或会话零偏。此基准测量通用导纳，不代表 RPZ 耗时。
+在 [净力节点目录](../../net-wrench-alignment/net-wrench/dual-a10/README.md)，使用系统 Python 3.10、NumPy、C++17 开发环境和 ROS 2 Humble。脚本在临时目录构建本次源码，退出时清理构建产物，不加载现场模型或会话零偏。此基准测量通用导纳，不代表 RPZ 耗时。
 
 ```bash
 bash verify-cpu27.sh --pairs 20000

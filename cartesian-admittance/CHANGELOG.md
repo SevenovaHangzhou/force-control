@@ -1,6 +1,6 @@
 # 2026-12-15 · CPU27 离线优化
 
-简化三维积分、复用每臂预测消息、限制诊断缓存容量并报告 CPU。与 [双 A10 净力](../la77-rpz/net-wrench/dual-a10/) 联合做了 [20,000 对样本复测](verification/cpu27.md)，未接管实机运动。
+简化三维积分、复用每臂预测消息、限制诊断缓存容量并报告 CPU。与 [双 A10 净力](../net-wrench-alignment/net-wrench/dual-a10/) 联合做了 [20,000 对样本复测](verification/cpu27.md)，未接管实机运动。
 
 # v0.1.0 · 2026-12-14
 

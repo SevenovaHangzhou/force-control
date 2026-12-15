@@ -14,13 +14,13 @@ flowchart LR
     F -.-> I["120 s 原始记录"]
 ```
 
-已验证的桥接只订阅 `/rt_internal_state_broadcaster/dynamic_joint_states`，消息类型为 `control_msgs/msg/DynamicJointState`，订阅 QoS 为 Reliable、depth 5。反馈映射按关节名，输出每侧 J1 至 J7。桥接透传关节电流千分比，输出侧 `sensor_torque_mnm` 除以 1000 作为名义 N·m。LA77 原始六轴计数除以 10000，输出 N 和 N·m。浏览器使用关节树和连杆惯性计算重力力矩，净力采用原始六维力减理论重力和会话零偏。左右 10 杯吸盘随附件安装不同，质量与质心分别使用各自配置。 [桥接源码](../testbench/bridge/admittance_bridge.py) · [动力学源码](../testbench/dyn.js) · [LA77 净力模块](../../la77-rpz/net-wrench/)
+已验证的桥接只订阅 `/rt_internal_state_broadcaster/dynamic_joint_states`，消息类型为 `control_msgs/msg/DynamicJointState`，订阅 QoS 为 Reliable、depth 5。反馈映射按关节名，输出每侧 J1 至 J7。桥接透传关节电流千分比，输出侧 `sensor_torque_mnm` 除以 1000 作为名义 N·m。LA77 原始六轴计数除以 10000，输出 N 和 N·m。浏览器使用关节树和连杆惯性计算重力力矩，净力采用原始六维力减理论重力和会话零偏。左右 10 杯吸盘随附件安装不同，质量与质心分别使用各自配置。 [桥接源码](../testbench/bridge/admittance_bridge.py) · [动力学源码](../testbench/dyn.js) · [LA77 净力模块](../../net-wrench-alignment/net-wrench/)
 
 ## 待接入的关节链
 
 - S0 提案在 controller 更新周期同窗读取左臂 J3–J6 输出侧力矩、14 轴位置及双侧 LA77，形成 20 点块。位置取块末，力矩保留原始单位。计划以 50 Hz 发布，并在人工触发时预分配缓冲连续记录 120 000 点。正式话题名、公共消息包和 QoS 待运控确认。 [消息字段提案](../s0-rt-review/rt_patch/joint_torque_block_interfaces/msg/JointTorqueBlock.msg) · [RT 审计](../s0-rt-review/docs/07_真实RT源码审计与接入裁决.md)
 - 左臂融合候选先按通道标定证据逐轴准入，再检查模型版本、零偏年龄和输入时序。观测器对齐块末位置和块平均力矩，结合模型及 LA77 计算残差，通过状态机输出响应建议。默认配置的力矩通道尚无完整比例、符号和零点标定，当前输出 `UNKNOWN`。右 J3/J4 在既往静态回放中为零，原因未确认。 [架构与运行条件](../fusion/02_运行时架构与融合方案.md) · [测试矩阵](../fusion/04_测试矩阵与放行顺序.md)
-- 左臂 LA77 零偏改动以原始均值减相同姿态的重力模型值为采样公式。待做同姿态三次重启比较、与旧记录对比和两遍静止取样。RPZ 干跑复核随现场接入安排。 [零偏验收表](../s0-rt-review/docs/04_左臂零偏改动说明与验收表.md) · [静止采集流程](../s0-rt-review/docs/03_现场采集与分析流程.md) · [RPZ](../../la77-rpz/rpz/)
+- 左臂 LA77 零偏改动以原始均值减相同姿态的重力模型值为采样公式。待做同姿态三次重启比较、与旧记录对比和两遍静止取样。RPZ 干跑复核随现场接入安排。 [零偏验收表](../s0-rt-review/docs/04_左臂零偏改动说明与验收表.md) · [静止采集流程](../s0-rt-review/docs/03_现场采集与分析流程.md) · [RPZ](../../net-wrench-alignment/alignment/)
 
 ## 2026-12-11 工控机只读复验
 
