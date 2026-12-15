@@ -1,5 +1,7 @@
 # RPZ 导纳贴合
 
+[C++ 共进程候选](../native/README.md)将 r6、RPZ 和建议桥放进同一个执行器，显式使用 `--native` 选择。默认仍为原分进程路径。
+
 [CPU27 时序、发布期限与只读测量](docs/timing.md)
 
 [共享净力接口](../README.md#compatibility) · [运控接入](运控接入接口.md) · [双臂回执](双臂联调.md)

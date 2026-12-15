@@ -34,7 +34,11 @@ def discover(side, alignment):
                 continue
             try:
                 check_graph(node,side)
-                if any(ns.rstrip('/')+'/'+key == alignment for key,ns in node.get_node_names_and_namespaces()):
+                count = sum(ns.rstrip('/')+'/'+key == alignment for key,ns in node.get_node_names_and_namespaces())
+                if sys.argv[2:] == ['--composed']:
+                    if count != 1:
+                        raise ValueError('EXPECTED_ONE_COMPOSED_ALIGNMENT')
+                elif count:
                     raise SystemExit('Alignment already exists')
                 now = node.get_clock().now().nanoseconds
                 qualify(side,seen['diag'][0],now)

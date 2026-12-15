@@ -1,4 +1,5 @@
 """Validate the atomic result and convert finite targets without losing its anchor."""
+from collections import namedtuple
 from dataclasses import fields
 import math
 from types import SimpleNamespace
@@ -9,8 +10,14 @@ from scipy.spatial.transform import Rotation
 from .core import Result, array, positive
 
 
+_keys = tuple(f.name for f in fields(Result))
+_Snapshot = namedtuple('_Snapshot', _keys)
+
+
 def from_message(message):
-    return Result(**{f.name: getattr(message, f.name) for f in fields(Result)})
+    # ROS array fields own mutable storage; do not retain aliases across callbacks.
+    return _Snapshot(*(v if type(v) in (int, float, str, bool) else tuple(v)
+                       for v in (getattr(message, k) for k in _keys)))
 
 
 def validate(result, core, now_ns):
@@ -27,6 +34,10 @@ def validate(result, core, now_ns):
             and result.valid_until_ns - result.source_ns <= round(core.age * 1e9)
             and result.target_ns - result.source_ns == round(core.horizon * 1e9)):
         raise ValueError('SUGGESTION_STALE_OR_BAD_TIME')
+    # This core's model and limits are fixed at configuration. A new snapshot
+    # (including _replace) always takes the full FK path. Never cache mutable Result.
+    if type(result) is _Snapshot and result is getattr(core, '_verified_target', None):
+        return result
     if list(result.joint_names) != list(core.chain.names):
         raise ValueError('JOINT_ORDER_MISMATCH')
     q0, q1 = core.chain.validate(result.q0), core.chain.validate(result.q1)
@@ -53,6 +64,8 @@ def validate(result, core, now_ns):
         raise ValueError('TARGET_TWIST_MISMATCH')
     for name in ('net_wrench', 'requested_twist'):
         array(getattr(result, name), 6, name)
+    if type(result) is _Snapshot:
+        core._verified_target = result
     return result
 
 

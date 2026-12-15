@@ -6,6 +6,14 @@ stage=$(cd -- "$(dirname -- "$0")" && pwd)
 expect_no_box=false
 sides=(left right)
 profile_args=()
+native=()
+arm=both
+if [[ ${1:-} == --native ]]; then
+    [[ $# -ge 5 ]] || { echo 'Expected --native NATIVE_DIR INSTALL A10_DIR RUNTIME_URDF'; exit 2; }
+    native=("$(realpath -e "$2")" "$(realpath -e "$3")" "$(realpath -e "$4")" "$(realpath -e "$5")")
+    shift 5
+    [[ $# == 0 || ${1:-} == --return-to-p ]] || { echo 'Unsupported native mode'; exit 2; }
+fi
 case "${1:-}" in
     '') ;;
     --check-ready) ;;
@@ -18,6 +26,7 @@ case "${1:-}" in
             *) exit 2 ;;
         esac
         profile_args=("$(realpath "$3")" "$2")
+        arm=$2
         ;;
     *) echo 'Usage: run-dual-rpz-r2.sh [--expect-no-box | --check-ready | --return-to-p left|right|both POLICY.json]' >&2; exit 2 ;;
 esac
@@ -27,7 +36,11 @@ runtime="$deployment/runtime/la77-rpz-direct.GPHEwAB5"
 python3 "$stage/check_rpz_arm_policy.py" "$runtime" 20
 source "$HOME/Robot_sev/runtime/la77-admittance-chain-20261205/env.sh"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
-source "$deployment/install/integ_surface_alignment/share/integ_surface_alignment/local_setup.bash"
+if ((${#native[@]})); then
+    source "${native[1]}/local_setup.bash"
+else
+    source "$deployment/install/integ_surface_alignment/share/integ_surface_alignment/local_setup.bash"
+fi
 overlay="$stage/python-overlay"
 if [[ ! -d "$overlay" ]]; then overlay="$(realpath "$stage/../..")/python-overlay"; fi
 test -f "$overlay/admittance_pipeline/dual_execution.py"
@@ -56,10 +69,6 @@ if rg -q '^/(cartesian_admittance_stream|rpz_stream_adapter|rpz_dual_(left|right
     echo 'Existing RPZ or Cartesian stream nodes must have exited'
     exit 1
 fi
-states=()
-for side in "${sides[@]}"; do
-    states+=("$(python3 "$runtime/check-$side-net.py" "/rpz_direct/$side/alignment")")
-done
 pids=()
 execution=
 cleanup() {
@@ -73,6 +82,22 @@ cleanup() {
 trap 'cleanup "${pids[@]}"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+states=()
+discovery_args=()
+if ((${#native[@]})); then
+    if rg -qx '/la77_net_wrench' <<< "$known"; then
+        echo 'Existing net-wrench node detected; cannot start native chain' >&2
+        exit 1
+    fi
+    setsid python3 -B "${native[0]}/prepare.py" "${native[2]}" "${native[3]}" \
+        "$deployment/active-model" "${native[1]}/la77_force_native/lib/la77_force_native/force_native" \
+        --arm "$arm" --profiles "$runtime" 8>&- &
+    pids+=("$!")
+    discovery_args=(--composed)
+fi
+for side in "${sides[@]}"; do
+    states+=("$(python3 "$runtime/check-$side-net.py" "/rpz_direct/$side/alignment" "${discovery_args[@]}")")
+done
 for state in "${states[@]}"; do
     [[ "$state" == reuse ]] || { echo 'A10 r6 required'; exit 1; }
 done
@@ -80,6 +105,7 @@ python3 "$stage/prepare_dual_profiles.py" "$deployment" "$stage/config" "${profi
 setsid bash "$stage/record-rpz-r2.sh" --dual 8>&- &
 pids+=("$!")
 for side in "${sides[@]}"; do
+    if ((${#native[@]})); then break; fi
     params="$runtime/$side-r2-20.yaml"
     setsid ros2 launch "$stage/dual_cup_alignment.launch.py" side:="$side" params_file:="$params" expect_no_box:="$expect_no_box" 8>&- &
     pids+=("$!")

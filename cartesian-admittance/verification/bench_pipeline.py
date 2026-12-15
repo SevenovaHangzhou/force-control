@@ -49,8 +49,8 @@ def fixture_model(folder):
 class Fixture:
     slots = 64
 
-    def __init__(self, folder):
-        self.model = fixture_model(folder)
+    def __init__(self, folder, model=None, domain=77):
+        self.model = fixture_model(folder) if model is None else model
         fields = {'ethercat_master/link_up': 1., 'ethercat_master/slaves_responding': 27.,
                   'ethercat_domain/process_data_age_ms': 0.}
         for side, binding in self.model.bundle['sides'].items():
@@ -73,10 +73,10 @@ class Fixture:
             self.buffer = mmap.mmap(stream.fileno(), 0)
         HEADER.pack_into(self.buffer, 0, MAGIC, VERSION, self.header, self.slots, self.stride,
                          len(fields), 1, os.getpid(), 0, 0)
-        self.buffer[192:208] = b'ROS_DOMAIN_ID=77'
+        struct.pack_into('<128s', self.buffer, 192, f'ROS_DOMAIN_ID={domain}'.encode())
         for i, name in enumerate(fields):
             struct.pack_into('<56sIB', self.buffer, 320 + 64*i, name.encode(), 24 + 8*i, 1)
-        self.source = WristSource(self.model, domain=77, directory=folder, segment=path)
+        self.source = WristSource(self.model, domain=domain, directory=folder, segment=path)
         self.seq = 0
         self.stamp = 1_000_000_000
 

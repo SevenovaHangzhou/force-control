@@ -1,5 +1,7 @@
 # LA77 双臂净力 r6
 
+[可选 C++ 采集发布与共进程模式](../../native/README.md) 已通过本地隔离验证。原有 `start-a10.sh` 为分进程参考入口。
+
 2026-12-14 归档。运行包名 la77_net_wrench，沿用 ROS 元数据版本 0.1.3。双 A10，静态重力补偿。仅发布观测数据，无运动控制权。
 
 [从净力到贴合的源码地图](../../README.md#source-map) · [导纳贴合接口](../../README.md#compatibility)
