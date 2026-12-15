@@ -85,7 +85,24 @@ SurfaceAlignmentNode::CallbackReturn SurfaceAlignmentNode::on_configure(const rc
     reset_service_ = create_service<Trigger>("~/reset", [this](const Trigger::Request::SharedPtr,
         Trigger::Response::SharedPtr response) { reset(*response); });
     status_->on_activate();
-    timer_ = create_wall_timer(period_, [this]() { tick(); });
+    previous_tick_ = {};
+    tick_gap_us_ = tick_work_us_ = max_tick_work_us_ = 0;
+    tick_overruns_ = tick_missed_periods_ = 0;
+    timer_ = create_wall_timer(period_, [this]() {
+        const auto started = SteadyClock::now();
+        if (previous_tick_ != SteadyClock::time_point{}) {
+          const auto gap = started - previous_tick_;
+          tick_gap_us_ = std::chrono::duration_cast<std::chrono::microseconds>(gap).count();
+          const auto periods = gap / period_;
+          if (periods > 1) { tick_missed_periods_ += static_cast<std::uint64_t>(periods - 1); }
+        }
+        previous_tick_ = started;
+        tick();
+        const auto work = SteadyClock::now() - started;
+        tick_work_us_ = std::chrono::duration_cast<std::chrono::microseconds>(work).count();
+        max_tick_work_us_ = std::max(max_tick_work_us_, tick_work_us_);
+        if (work > period_) { ++tick_overruns_; }
+      });
     configured_ = true;
     publish_status("INACTIVE");
     return CallbackReturn::SUCCESS;
@@ -917,6 +934,10 @@ void SurfaceAlignmentNode::tick()
     translation.vector.x = preview.delta_translation[0]; translation.vector.y = preview.delta_translation[1];
     translation.vector.z = preview.delta_translation[2];
     // A single pose contains both corrections. Separate delta topics are observations, not a paired command.
+    const auto publish_ns = now().nanoseconds();
+    if (publish_ns < source || publish_ns - source >= command_ttl_.count()) {
+      fail("COMMAND_EXPIRED"); publish_status(); return;
+    }
     target_preview_->publish(target);
     translation_preview_->publish(translation);
     Delta message;
@@ -956,6 +977,7 @@ void SurfaceAlignmentNode::publish_status(const std::string & reason)
   const auto & result = core_->result();
   status.name = std::string(get_node_base_interface()->get_fully_qualified_name()) + "/alignment";
   status.hardware_id = "isolated_probe";
+  status.values.reserve(128);
   status.level = result.phase == Phase::FAULT ? diagnostic_msgs::msg::DiagnosticStatus::ERROR :
     (output_valid_ ? diagnostic_msgs::msg::DiagnosticStatus::OK : diagnostic_msgs::msg::DiagnosticStatus::WARN);
   status.message = result.phase == Phase::FAULT ? result.reason : (reason.empty() ? result.reason : reason);
@@ -1018,6 +1040,11 @@ void SurfaceAlignmentNode::publish_status(const std::string & reason)
   }
   add("output_valid", output_valid_ ? "true" : "false");
   add("source_stamp_ns", std::to_string(wrench_observation_.stamp));
+  add("tick_gap_us", std::to_string(tick_gap_us_));
+  add("last_tick_work_us", std::to_string(tick_work_us_));
+  add("max_tick_work_us", std::to_string(max_tick_work_us_));
+  add("tick_overruns", std::to_string(tick_overruns_));
+  add("tick_missed_periods", std::to_string(tick_missed_periods_));
   add("pose_stamp_ns", std::to_string(pose_observation_.stamp));
   add("pose_skew_ns", std::to_string(std::abs(wrench_observation_.stamp - pose_observation_.stamp)));
   add("pose_synchronized", wrench_observation_.present && pose_observation_.present &&

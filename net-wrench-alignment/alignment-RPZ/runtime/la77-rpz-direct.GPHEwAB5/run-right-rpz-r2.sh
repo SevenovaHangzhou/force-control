@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -eo pipefail
+source /usr/local/libexec/la77-cpu27-entry.sh || exit $?
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 root=$PWD
 speed=${1:-20}
 case "$speed" in 20|30) shift;; *) echo 'Usage: run-right-rpz-r2.sh 20|30 [--expect-no-box]' >&2; exit 2;; esac
 source "$HOME/Robot_sev/runtime/la77-admittance-chain-20261205/env.sh"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 side=${RPZ_SIDE:-right}
 case "$side" in right|left) ;; *) exit 2;; esac
 tuning=${RPZ_R2_TUNING:-}

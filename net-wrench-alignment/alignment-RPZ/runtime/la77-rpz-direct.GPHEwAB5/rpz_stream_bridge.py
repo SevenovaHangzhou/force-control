@@ -5,7 +5,7 @@ Join RPZ status, qualified net wrench and measured joints by the exact source
 stamp. Reuse the existing identity, input-switch and downstream stop contracts.
 """
 from collections import OrderedDict
-from dataclasses import asdict
+import time
 from pathlib import Path
 import json,signal,threading
 import numpy as np
@@ -37,8 +37,10 @@ class RPZBridge(AdmittanceNode):
         self.rpz=yaml.safe_load(Path(self.declare_parameter('rpz_config','').value).read_text())['/**']['ros__parameters']
         check_profile(self.side, self.rpz)
         pressure_axis(self.rpz)
-        assert self.cores[self.side].age*1000<=self.rpz['command_ttl_ms']
-        assert self.switch_managed and not self.input_enabled,'Adapter must start disabled'
+        if not 0 < self.cores[self.side].age*1000 <= self.rpz['command_ttl_ms']:
+            raise ValueError('RPZ_TTL_MISMATCH')
+        if not self.switch_managed or self.input_enabled:
+            raise ValueError('Adapter must start disabled')
         self.rpz_node = self.declare_parameter('rpz_node', '/rpz/right/alignment').value.rstrip('/')
         self.dual_hold = self.declare_parameter('dual_hold', False).value
         self._subs.append(self.create_subscription(DiagnosticArray, self.rpz_node + '/status', self.on_rpz, 10))
@@ -119,9 +121,21 @@ class RPZBridge(AdmittanceNode):
             counter=rows[self.config['inputs'][side]['sensor_name']]['sample_counter_raw']
             if not np.isfinite(counter) or int(counter)!=counter:raise ValueError('BAD_SAMPLE_COUNTER')
             f,t=msg.wrench.force,msg.wrench.torque
+            started = time.monotonic_ns()
             result=project(core,self.rpz,values,[rows[n]['position'] for n in core.chain.names],
                            [f.x,f.y,f.z,t.x,t.y,t.z],int(counter),now,dual_hold=self.dual_hold)
-            self.outputs[side].publish(CartesianSuggestion(**asdict(result)))
+            # Result contains only scalar and flat array fields; no recursive copy needed.
+            suggestion = CartesianSuggestion(**vars(result))
+            age_now = self.get_clock().now().nanoseconds
+            stats = self.publish_timing[side]
+            stats['max_compute_ms'] = max(stats['max_compute_ms'], (time.monotonic_ns()-started)*1e-6)
+            stats['max_age_ms'] = max(stats['max_age_ms'], (age_now-stamp)*1e-6)
+            if not stamp <= age_now < result.valid_until_ns:
+                stats['expired'] += 1
+                raise ValueError('RPZ_EXPIRED_AT_BRIDGE')
+            if not self.ready_r6(side, age_now):
+                raise ValueError('RPZ_QUALITY_EXPIRED_AT_BRIDGE')
+            self.outputs[side].publish(suggestion)
             self.computed[side]+=1;self.last_source[side]=stamp;self.last_reason[side]='VALID'
         except (ValueError,KeyError,RuntimeError) as exc:self.invalidate(side,str(exc))
 

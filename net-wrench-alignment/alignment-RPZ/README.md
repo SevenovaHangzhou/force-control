@@ -1,5 +1,7 @@
 # RPZ 导纳贴合
 
+[CPU27 时序、发布期限与只读测量](docs/timing.md)
+
 [共享净力接口](../README.md#compatibility) · [运控接入](运控接入接口.md) · [双臂回执](双臂联调.md)
 
 ## 应用记录 · RPZ 箱面贴合

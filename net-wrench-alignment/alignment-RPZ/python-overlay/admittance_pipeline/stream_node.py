@@ -229,6 +229,7 @@ class StreamNode(Node):
             self.status.publish(String(data=json.dumps({'active_arm': self.active,
                 'input_enabled': self.input_enabled, 'input_generation': self.input_generation,
                 'input_error': self.input_error, 'blocked': self.runner.blocked if self.runner else False,
+                'timing': self.runner.timing_status() if self.runner else {},
                 'last_outcome': self.last_outcome})))
 
     def request_shutdown(self):

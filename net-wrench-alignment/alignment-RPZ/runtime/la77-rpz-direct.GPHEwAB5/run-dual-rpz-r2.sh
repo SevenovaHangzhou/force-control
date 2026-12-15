@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start one Rolling owner. Motion requires a fresh dual precontact request.
 set -eo pipefail
+source /usr/local/libexec/la77-cpu27-entry.sh || exit $?
 stage=$(cd -- "$(dirname -- "$0")" && pwd)
 expect_no_box=false
 sides=(left right)
@@ -25,6 +26,7 @@ runtime="$deployment/runtime/la77-rpz-direct.GPHEwAB5"
 [[ "$stage" -ef "$runtime" ]] || { echo "Use the installed runtime directory for a shared session lock"; exit 1; }
 python3 "$stage/check_rpz_arm_policy.py" "$runtime" 20
 source "$HOME/Robot_sev/runtime/la77-admittance-chain-20261205/env.sh"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 source "$deployment/install/integ_surface_alignment/share/integ_surface_alignment/local_setup.bash"
 overlay="$stage/python-overlay"
 if [[ ! -d "$overlay" ]]; then overlay="$(realpath "$stage/../..")/python-overlay"; fi

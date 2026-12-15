@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -eo pipefail
+source /usr/local/libexec/la77-cpu27-entry.sh || exit $?
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 root=$PWD
 base=$(realpath ../..)
@@ -17,6 +18,7 @@ tag=""
 if [[ "$side" == left ]]; then tag="-left"; fi
 case "$speed" in 20|30) ;; *) echo 'Use 20 or 30 mm/s' >&2; exit 2;; esac
 source "$HOME/Robot_sev/runtime/la77-admittance-chain-20261205/env.sh"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 exec 8>right-rpz-test.lock
 flock -n 8
 publishers=$(timeout 5 ros2 topic info /rt/arms/rolling/target_batch)

@@ -126,6 +126,9 @@ private:
   std::int64_t output_stamp_{0}, expires_at_{0};
   std::uint64_t session_{0}, sequence_{0}, duplicates_{0};
   SteadyClock::time_point last_step_{}, session_started_{};
+  SteadyClock::time_point previous_tick_{};
+  std::int64_t tick_gap_us_{0}, tick_work_us_{0}, max_tick_work_us_{0};
+  std::uint64_t tick_overruns_{0}, tick_missed_periods_{0};
   rclcpp::Subscription<Wrench>::SharedPtr wrench_subscription_;
   rclcpp::Subscription<Pose>::SharedPtr pose_subscription_;
   rclcpp_lifecycle::LifecyclePublisher<Delta>::SharedPtr output_;

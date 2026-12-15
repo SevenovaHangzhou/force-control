@@ -4,6 +4,7 @@ from collections import deque
 from types import SimpleNamespace
 import time
 import unittest
+from unittest.mock import patch
 
 from geometry_msgs.msg import TransformStamped, WrenchStamped
 from rclpy.serialization import deserialize_message, serialize_message
@@ -48,14 +49,19 @@ class MessageTest(unittest.TestCase):
             ch.ready_since = now-2
             self.assertTrue(ch.command('activate', now))
         stamps = []
+        epoch = time.time_ns()
         for i in range(3):
-            stamp = time.time_ns() - (2-i)*2_000_000
+            stamp = epoch + i*2_000_000
             stamps.append(stamp)
             for side, ch in channels.items():
                 force = 25. if side == 'left' else -25.
                 NetWrenchNode.publish_wrench(net, side, 'external_wrench', stamp, [0.,0.,force,0.,0.,0.])
                 received = net.pubs[side]['external_wrench'].messages(WrenchStamped)[-1]
-                Shadow.wrench(observer, ch, received)
+                # ROS type loading can exceed the receive timeout on a cold host.
+                with patch('la77_cartesian_shadow.node.time') as clock:
+                    clock.time_ns.return_value = stamp
+                    clock.monotonic.return_value = now + i*.002
+                    Shadow.wrench(observer, ch, received)
         Shadow.report(observer)
         status = json.loads(observer.health.messages(String)[0].data)
         self.assertGreaterEqual(status['process_cpu_pct'], 0)

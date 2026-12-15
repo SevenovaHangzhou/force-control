@@ -7,16 +7,22 @@ from robot_cartesian_motion.motion import Command, Outcome
 from .contracts import validate
 from .core import array, positive, model_digest
 from .tracking import TrackingSource
+from .timing import CycleClock
 
 
 class StreamRunner:
     def __init__(self, gateway, settings):
         self.gateway, self.settings = gateway, settings
         self.blocked = False
+        self.timing = {}
         for key in ('period_s', 'stop_timeout_s', 'initial_lead_s', 'spacing_s', 'replace_lead_s', 'horizon_s'):
             positive(settings[key], key)
 
+    def timing_status(self):
+        return {stage: clock.stats() for stage, clock in self.timing.copy().items()}
+
     def execute(self, core, get_target, cancel, report=lambda _: None, *, retained=False):
+        self.timing = {}
         if self.blocked:
             return Outcome(error_code='stop_unconfirmed', message='Previous stop was not confirmed')
         outcome = Outcome()
@@ -54,6 +60,8 @@ class StreamRunner:
             session = first.session_id
             stopping_since = None
             expiry_retries = 0
+            clock = CycleClock(self.settings['period_s'])
+            self.timing = {'approach': clock}
             while True:
                 # 先取本轮目标，再取校验时钟，避免新一帧被误判为未来帧。
                 result = get_target()
@@ -142,8 +150,12 @@ class StreamRunner:
                             cancel.set()
                             continue
                     start = window['replace_from']['sec'] * 10**9 + window['replace_from']['nanosec']
-                    if start-now <= begin['parameters']['replace_lead_ms'] * 10**6:
-                        raise ValueError('PLANNING_TOO_LATE')
+                    now = self.gateway.sample()['rolling']['ros_time_ns']
+                    clock.check_send(window, now, begin['parameters']['replace_lead_ms'],
+                                     () if finishing else (result,))
+                    if not finishing and cancel.is_set():
+                        stream.proposed = None
+                        continue
                     stream.sent(self.gateway.publish(window))
                     published = time.monotonic_ns()
                     report({'stage': 'rolling_batch', 'sequence': stream.sequence,
@@ -158,7 +170,7 @@ class StreamRunner:
                 report({'stage': 'stopping' if finishing else 'tracking',
                         'source_sequence': result.sequence if result else 0,
                         'rolling_sequence': stream.sequence})
-                cancel.wait(self.settings['period_s']) if not cancel.is_set() else time.sleep(self.settings['period_s'])
+                clock.wait(None if finishing else cancel)
             outcome.message = reason or 'Requested stream stop completed'
             outcome.error_code = reason
         except Exception as exc:

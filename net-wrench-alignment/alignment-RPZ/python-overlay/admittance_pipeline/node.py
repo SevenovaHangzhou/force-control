@@ -53,6 +53,7 @@ class AdmittanceNode(Node):
         self.net_seen = {}
         self.net_received = {s: 0 for s in self.cores}
         self.computed = {s: 0 for s in self.cores}
+        self.publish_timing = {s: {"max_age_ms": 0., "max_compute_ms": 0., "expired": 0} for s in self.cores}
         self.last_reason = {}
         self.outputs = {}
         self._subs = []
@@ -253,6 +254,7 @@ class AdmittanceNode(Node):
                     self.close_input('COMPENSATION_QUALITY_TIMEOUT')
                     break
         self.status.publish(String(data=json.dumps({'states': self.last_reason, 'model_ok': self.model_ok,
+            'publish_timing': self.publish_timing,
             'input_enabled': self.input_enabled, 'switch_generation': self.switch_generation,
             'net_received': self.net_received, 'computed': self.computed})))
         self.publish_input_state()

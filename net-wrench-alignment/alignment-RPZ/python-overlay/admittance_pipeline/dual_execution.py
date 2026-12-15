@@ -199,6 +199,7 @@ class DualExecution(StreamNode):
             self.valve_deadline.clear()
             self.suction_requests.clear()
             self.progress.clear()
+            self.runner.timing = {}
             self.accepted_ns, self.hold_ns = self.now(), None
             for slot in self.targets.values():
                 slot.release()
@@ -482,6 +483,7 @@ class DualExecution(StreamNode):
         finally:
             with self.lock:
                 details = self.details(state, reason)
+                details["timing"] = {k: v.stats() for k, v in getattr(self.runner, "timing", {}).copy().items()}
             for operation in ("input", "stop"):
                 try:
                     self.call_both(operation, ending=True)
@@ -526,6 +528,7 @@ class DualExecution(StreamNode):
         with self.lock:
             message = {"task_id": self.task, "side": self.group, "state": self.stage,
                        "stamp_ns": self.now(), "both_in_window": self.in_window(),
+                       "timing": {k: v.stats() for k, v in getattr(self.runner, "timing", {}).copy().items()},
                        "rolling_sequence": self.progress.get("rolling_sequence"),
                        "planning_ms": self.progress.get("planning_ms")}
             if self.return_session:

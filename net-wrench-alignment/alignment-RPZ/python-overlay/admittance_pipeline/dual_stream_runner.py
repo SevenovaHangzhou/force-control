@@ -11,6 +11,7 @@ from .dual_tracking import DualTrackingSource
 from .tracking import TrackingSource
 from .return_path import AcceptedPath, endpoint_errors
 from .stream_runner import StreamRunner
+from .timing import CycleClock
 
 
 class DualStreamRunner(StreamRunner):
@@ -71,6 +72,8 @@ class DualStreamRunner(StreamRunner):
                                    spacing_ns=ns("spacing_s"), lead_ns=ns("replace_lead_s"),
                                    horizon_ns=ns("horizon_s"))
             stopping_since = None
+            clock = CycleClock(self.settings["period_s"])
+            self.timing = {"approach": clock}
             while True:
                 snapshot = self.gateway.sample()["rolling"]
                 if trace is None:
@@ -121,16 +124,16 @@ class DualStreamRunner(StreamRunner):
                             reason = str(exc)
                             cancel.set()
                             continue
-                    start = window["replace_from"]["sec"]*10**9 + window["replace_from"]["nanosec"]
-                    if start-now <= begin["parameters"]["replace_lead_ms"]*10**6:
-                        raise ValueError("PLANNING_TOO_LATE")
+                    now = self.gateway.sample()["rolling"]["ros_time_ns"]
+                    clock.check_send(window, now, begin["parameters"]["replace_lead_ms"],
+                                     () if finishing else pair.values())
+                    if not finishing and cancel.is_set():
+                        stream.proposed = None
+                        continue
                     stream.sent(self.gateway.publish(window))
                 report({"stage": "stopping" if finishing else "tracking",
                         "rolling_sequence": stream.sequence, "planning_ms": planning_ms})
-                if finishing:
-                    time.sleep(self.settings["period_s"])
-                else:
-                    cancel.wait(self.settings["period_s"])
+                clock.wait(None if finishing else cancel)
             if trace is not None and not reason and return_session.can_return():
                 self._hold()
                 self._retrace(trace.reverse(source), model, model_id, p_positions, return_session, report)
@@ -196,6 +199,8 @@ class DualStreamRunner(StreamRunner):
                                spacing_ns=path.spacing, lead_ns=ns("replace_lead_s"),
                                horizon_ns=ns("horizon_s"))
         deadline = time.monotonic() + limits.return_timeout_s
+        clock = CycleClock(self.settings["period_s"])
+        self.timing["return"] = clock
         while True:
             session.guard()
             if time.monotonic() >= deadline:
@@ -206,14 +211,14 @@ class DualStreamRunner(StreamRunner):
                 break
             window = stream.propose(snapshot["ros_time_ns"], np.zeros(6))
             if window is not None:
-                now = gateway.sample()["rolling"]["ros_time_ns"]
-                at = window["replace_from"]
-                if at["sec"]*10**9 + at["nanosec"]-now <= begin["parameters"]["replace_lead_ms"]*10**6:
-                    raise ValueError("RETURN_PLANNING_TOO_LATE")
                 session.guard()
+                now = gateway.sample()["rolling"]["ros_time_ns"]
+                clock.check_send(window, now, begin["parameters"]["replace_lead_ms"])
+                if session.abort.is_set() or time.monotonic() >= deadline:
+                    raise ValueError("RETURN_ABORTED_OR_EXPIRED")
                 stream.sent(gateway.publish(window))
                 report({"stage": "returning", "rolling_sequence": stream.sequence})
-            session.abort.wait(self.settings["period_s"])
+            clock.wait(session.abort)
         self._hold()
         session.guard()
         final = gateway.sample()["rolling"]

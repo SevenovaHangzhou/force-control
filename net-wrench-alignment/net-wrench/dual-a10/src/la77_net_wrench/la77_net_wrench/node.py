@@ -65,6 +65,12 @@ class NetWrenchNode(Node):
         self.cpu_start = time.process_time_ns()
         self.interval_start = time.monotonic_ns()
         self.max_poll_ns = self.max_poll_cycles = 0
+        self.poll_period_ns = round(get('poll_period_s') * 1e9)
+        if self.poll_period_ns < 1:
+            raise ValueError('poll_period_s is shorter than one nanosecond')
+        self.previous_poll_ns = None
+        self.poll_overruns = self.missed_polls = self.max_gap_ns = 0
+        self.max_net_age_ns = dict.fromkeys(self.valid, 0)
         self.source_parameters = dict(domain=get('source_domain'), directory=get('shm_directory'),
                                       segment=get('shm_segment'), age_s=get('source_max_age_s'),
                                       expected_slaves=get('expected_slaves'))
@@ -76,6 +82,11 @@ class NetWrenchNode(Node):
 
     def poll(self):
         started = time.monotonic_ns()
+        if self.previous_poll_ns is not None:
+            gap = started - self.previous_poll_ns
+            self.max_gap_ns = max(self.max_gap_ns, gap)
+            self.missed_polls += max(0, gap // self.poll_period_ns - 1)
+        self.previous_poll_ns = started
         try:
             if self.source is None:
                 self.source = WristSource(self.compensator, **self.source_parameters)
@@ -88,13 +99,19 @@ class NetWrenchNode(Node):
                 net, raw, load = self.compensator.compensate_rows(side, rows)
                 self.latest_positions[side] = (int(rows['stamp_ns'][-1]), rows['positions'])
                 for index, stamp in enumerate(rows['stamp_ns']):
+                    age = time.time_ns() - int(stamp)
+                    if not 0 <= age <= self.source_parameters['age_s'] * 1e9:
+                        raise RuntimeError('NET_SAMPLE_EXPIRED:' + side)
+                    self.max_net_age_ns[side] = max(self.max_net_age_ns[side], age)
                     self.publish_wrench(side, 'external_wrench', stamp, net[index])
                     if self.auxiliary:
                         self.publish_wrench(side, 'raw_wrench', stamp, raw[index])
                         self.publish_wrench(side, 'predicted_load', stamp, load[index])
                 self.count[side] += len(rows['stamp_ns'])
             self.last_error = '' if all(self.valid.values()) else 'Waiting for fresh wrist samples'
-            self.max_poll_ns = max(self.max_poll_ns, time.monotonic_ns() - started)
+            elapsed = time.monotonic_ns() - started
+            self.max_poll_ns = max(self.max_poll_ns, elapsed)
+            self.poll_overruns += int(elapsed > self.poll_period_ns)
         except Exception as exc:
             self.faulted = True
             self.last_error = str(exc)
@@ -150,6 +167,8 @@ class NetWrenchNode(Node):
             values = dict(published=self.count[side], ring_gaps=self.source.gaps if self.source else 0,
                                    process_cpu_pct=cpu_pct, max_poll_us=self.max_poll_ns / 1000.,
                                    max_poll_cycles=self.max_poll_cycles,
+                                   max_poll_gap_us=self.max_gap_ns/1000., missed_poll_periods=self.missed_polls,
+                                   poll_overruns=self.poll_overruns, max_net_age_ms=self.max_net_age_ns[side]/1e6,
                                    writer_pid=self.source.reader.writer_pid if self.source else 0,
                                    source_cycles=self.source.total_cycles if self.source else 0,
                                    source_valid=self.valid[side], static_only=True, automatic_tare=False,
@@ -167,6 +186,8 @@ class NetWrenchNode(Node):
                 status.values.append(KeyValue(key=key, value=str(value)))
             message.status.append(status)
         self.diagnostics.publish(message)
+        self.max_gap_ns = 0
+        self.max_net_age_ns = dict.fromkeys(self.valid, 0)
         self.max_poll_ns = self.max_poll_cycles = 0
 
     def destroy_node(self):
