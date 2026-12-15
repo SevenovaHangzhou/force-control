@@ -70,6 +70,11 @@ SurfaceAlignmentNode::CallbackReturn SurfaceAlignmentNode::on_configure(const rc
             core_->confirm_suction_hold();
           response->message = response->success ? "SUCTION_HOLD" : "SUCTION_HOLD_REJECTED";
         });
+      return_monitor_service_ = create_service<Trigger>("~/monitor_return",
+        [this](const Trigger::Request::SharedPtr, Trigger::Response::SharedPtr response) {
+          response->success = active_ && input_error().empty() && core_->monitor_return();
+          response->message = response->success ? "RETURN_MONITOR" : "RETURN_MONITOR_REJECTED";
+        });
     }
     start_service_ = create_service<Trigger>("~/start", [this](const Trigger::Request::SharedPtr,
         Trigger::Response::SharedPtr response) { start(*response); });
@@ -161,6 +166,7 @@ void SurfaceAlignmentNode::release_resources()
   start_service_.reset(); confirm_service_.reset(); stop_service_.reset(); reset_service_.reset();
   valve_service_.reset(); event_.reset();
   suction_hold_service_.reset();
+  return_monitor_service_.reset();
   wrench_subscription_.reset(); pose_subscription_.reset();
   output_.reset(); status_.reset(); core_.reset();
   translation_preview_.reset(); target_preview_.reset();

@@ -271,6 +271,8 @@ void Core::reset()
   contact_budget_started_ = false;
   search_limit_held_ = false;
   suction_held_ = false;
+  returning_ = false;
+  approach_at_contact_ = return_travel_ = 0.0;
   valve_hold_started_ = 0.0;
   started_at_ = last_input_at_ = stable_since_ = contact_lost_at_ = 0.0;
   filter_ready_ = contact_ = contact_loss_pending_ = stable_pending_ = false;
@@ -339,6 +341,22 @@ Result Core::step(const Input & input)
     }
     forward_offset /= std::hypot(params_.forward.axis_reference[0],
       params_.forward.axis_reference[1], params_.forward.axis_reference[2]);
+    if (returning_) {
+      // Keep the contact frame, but count the reverse stroke separately.
+      const auto & limits = params_.forward;
+      return_travel_ += std::abs(forward_offset - previous_forward_offset_);
+      previous_forward_offset_ = forward_offset;
+      if (!std::isfinite(forward_offset) || forward_offset > limits.max_offset_m ||
+        forward_offset < -std::abs(approach_at_contact_) - limits.max_offset_m ||
+        return_travel_ > std::abs(approach_at_contact_) + limits.max_cumulative_m)
+      {
+        fail("RETURN_TRAVEL_LIMIT");
+        return result_;
+      }
+      last_input_at_ = input.now;
+      result_.reason = "RETURN_MONITOR";
+      return result_;
+    }
     const bool approaching = search_budget || result_.phase == Phase::WAIT_CONTACT ||
       result_.phase == Phase::WAIT_SETTLED;
     const double offset_limit = approaching && params_.forward.approach_offset_limit_m > 0.0 ?
@@ -428,6 +446,7 @@ Result Core::step(const Input & input)
     }
   }
   if (search_budget && !searching && axial_compression >= 10.0) {
+    approach_at_contact_ = forward_offset;
     start_position_reference_ = input.position_reference;
     previous_forward_offset_ = forward_offset = 0.0;
     contact_budget_started_ = true;
@@ -703,6 +722,18 @@ Result Core::step(const Input & input)
 }
 
 const Result & Core::result() const noexcept { return result_; }
+
+bool Core::monitor_return()
+{
+  if (!suction_held_ || !contact_budget_started_ || !params_.forward.cumulative_from_feedback ||
+    !params_.forward.enabled || returning_ ||
+    (result_.phase != Phase::ALIGNING && result_.phase != Phase::ALIGNED_CANDIDATE)) {
+    return false;
+  }
+  returning_ = true;
+  clear_output(result_);
+  return true;
+}
 
 bool Core::confirm_suction_hold()
 {

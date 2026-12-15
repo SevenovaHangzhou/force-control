@@ -1,5 +1,6 @@
 """Configure and activate both alignment nodes without starting a motion session."""
 import time
+import sys
 
 from lifecycle_msgs.msg import State, Transition
 from lifecycle_msgs.srv import ChangeState, GetState
@@ -47,7 +48,9 @@ def main():
     rclpy.init()
     node = rclpy.create_node("dual_rpz_lifecycle_startup")
     try:
-        for side in ("left", "right"):
+        for side in sys.argv[1:] or ("left", "right"):
+            if side not in ("left", "right"):
+                raise ValueError("Invalid arm")
             activate(node, side)
     finally:
         node.destroy_node()

@@ -134,6 +134,7 @@ private:
   rclcpp_lifecycle::LifecyclePublisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr status_;
   rclcpp::Service<Trigger>::SharedPtr start_service_, confirm_service_, stop_service_, reset_service_, valve_service_;
   rclcpp::Service<Trigger>::SharedPtr suction_hold_service_;
+  rclcpp::Service<Trigger>::SharedPtr return_monitor_service_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr parameter_guard_;
 };

@@ -23,7 +23,7 @@ def demand(values, now_ns, params, *, dual_hold=False):
     phase, reason = values['phase'], values['reason']
     if dual_hold and phase == 'ALIGNED_CANDIDATE' and reason == 'STABLE_FORCE_OUTPUT_STOPPED':
         return stamp, session, 0., np.zeros(3)
-    if dual_hold and reason == 'SUCTION_HOLD' and phase in ('ALIGNING', 'ALIGNED_CANDIDATE'):
+    if dual_hold and reason in ('SUCTION_HOLD', 'RETURN_MONITOR') and phase in ('ALIGNING', 'ALIGNED_CANDIDATE'):
         return stamp, session, 0., np.zeros(3)
     if (dual_hold and phase == 'SEARCHING' and reason == 'SEARCH_LIMIT_HOLD'
             and values.get('search_limit_held') == 'true'):

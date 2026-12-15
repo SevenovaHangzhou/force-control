@@ -3,11 +3,22 @@
 set -eo pipefail
 stage=$(cd -- "$(dirname -- "$0")" && pwd)
 expect_no_box=false
+sides=(left right)
+profile_args=()
 case "${1:-}" in
     '') ;;
     --check-ready) ;;
     --expect-no-box) expect_no_box=true ;;
-    *) echo 'Usage: run-dual-rpz-r2.sh [--expect-no-box | --check-ready]' >&2; exit 2 ;;
+    --return-to-p)
+        [[ $# == 3 && -f "$3" ]] || { echo 'Expected --return-to-p left|right|both POLICY.json'; exit 2; }
+        case "$2" in
+            left|right) sides=("$2") ;;
+            both) ;;
+            *) exit 2 ;;
+        esac
+        profile_args=("$(realpath "$3")" "$2")
+        ;;
+    *) echo 'Usage: run-dual-rpz-r2.sh [--expect-no-box | --check-ready | --return-to-p left|right|both POLICY.json]' >&2; exit 2 ;;
 esac
 deployment="$HOME/Robot_sev/runtime/la77-rpz-v2-test"
 runtime="$deployment/runtime/la77-rpz-direct.GPHEwAB5"
@@ -44,7 +55,7 @@ if rg -q '^/(cartesian_admittance_stream|rpz_stream_adapter|rpz_dual_(left|right
     exit 1
 fi
 states=()
-for side in left right; do
+for side in "${sides[@]}"; do
     states+=("$(python3 "$runtime/check-$side-net.py" "/rpz_direct/$side/alignment")")
 done
 pids=()
@@ -60,11 +71,13 @@ cleanup() {
 trap 'cleanup "${pids[@]}"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-[[ "${states[*]}" == "reuse reuse" ]] || { echo 'Dual A10 r6 required'; exit 1; }
-python3 "$stage/prepare_dual_profiles.py" "$deployment" "$stage/config"
+for state in "${states[@]}"; do
+    [[ "$state" == reuse ]] || { echo 'A10 r6 required'; exit 1; }
+done
+python3 "$stage/prepare_dual_profiles.py" "$deployment" "$stage/config" "${profile_args[@]}"
 setsid bash "$stage/record-rpz-r2.sh" --dual 8>&- &
 pids+=("$!")
-for side in left right; do
+for side in "${sides[@]}"; do
     params="$runtime/$side-r2-20.yaml"
     setsid ros2 launch "$stage/dual_cup_alignment.launch.py" side:="$side" params_file:="$params" expect_no_box:="$expect_no_box" 8>&- &
     pids+=("$!")
@@ -73,7 +86,7 @@ for side in left right; do
         -p "rpz_node:=/rpz_direct/$side/alignment" -p dual_hold:=true 8>&- &
     pids+=("$!")
 done
-python3 "$stage/activate_dual_alignment.py"
+python3 "$stage/activate_dual_alignment.py" "${sides[@]}"
 setsid python3 -m admittance_pipeline.dual_execution --ros-args \
     -p "config:=$stage/config/dual-execution.json" -p "expect_no_box:=$expect_no_box" 8>&- &
 execution=$!

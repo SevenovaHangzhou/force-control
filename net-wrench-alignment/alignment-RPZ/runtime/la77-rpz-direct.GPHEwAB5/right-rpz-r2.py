@@ -78,6 +78,14 @@ def main():
         nonlocal task_id
         data = fresh_request(message)
         if task_id is None and status.get('phase') == 'IDLE' and data.get(f'{side}_ready') is True:
+            if data.get('return_to_p', False) is not False:
+                node.get_logger().error('RETURN_MODE_MISMATCH: use the persistent return-to-P executor')
+                rejection = String(data=json.dumps(dict(task_id=data['task_id'], side=side,
+                    stamp_ns=stamp(), status='REJECTED', reason='RETURN_MODE_MISMATCH',
+                    returned_to_p=False, handoff_ready=False)))
+                result_pub.publish(rejection)
+                public_result.publish(rejection)
+                return
             task_id = data['task_id']
 
     def on_end(message):

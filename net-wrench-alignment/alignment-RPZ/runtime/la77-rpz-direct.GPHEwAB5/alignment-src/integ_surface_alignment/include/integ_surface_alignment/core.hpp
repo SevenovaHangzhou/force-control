@@ -104,6 +104,7 @@ public:
   bool notify_valve(double tension_limit_n, double available_forward_m,
     std::optional<std::array<double, 3>> position = std::nullopt);
   bool confirm_suction_hold();
+  bool monitor_return();
   void stop();
   void reset();
   void fail(const std::string & reason);
@@ -128,6 +129,9 @@ private:
   bool contact_budget_started_{false};
   bool search_limit_held_{false};
   bool suction_held_{false};
+  bool returning_{false};
+  double approach_at_contact_{0.0};
+  double return_travel_{0.0};
   double valve_hold_started_{0.0};
   double tension_limit_n_{0.0};
   double valve_forward_budget_m_{0.0};

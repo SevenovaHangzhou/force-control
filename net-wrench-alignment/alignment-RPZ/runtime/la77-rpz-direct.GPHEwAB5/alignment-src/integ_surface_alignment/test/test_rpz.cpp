@@ -307,6 +307,42 @@ TEST(Rpz, ContinuousSearchTransitionsWithoutStopAndResetsContactOrigin)
   EXPECT_DOUBLE_EQ(result.cumulative_forward_m, 0);
 }
 
+TEST(Rpz, ReturnMonitorSeparatesApproachAndContactTravelButStillChecksForces)
+{
+  auto p = parameters();
+  p.forward.continuous_search = p.forward.hold_on_search_limit = true;
+  p.forward.cumulative_from_feedback = true;
+  p.forward.approach_offset_limit_m = .06;
+  p.forward.max_offset_m = p.forward.max_cumulative_m = .03;
+  p.forward.force_limit_n = p.axial_force_limit = 35.;
+  p.forward.target_force_n = 15.3;
+  p.contact_force_on = 10.;
+  p.axial_force_min = 13.;
+  p.axial_force_max = 17.;
+  for (const auto overload : {true, false}) {
+    Trial t(p);
+    EXPECT_FALSE(t.core.monitor_return());
+    t.position[0] = .04;
+    t.tick(12, 0, 12);
+    t.tick(12, 0, 12);
+    ASSERT_FALSE(t.core.monitor_return());
+    ASSERT_TRUE(t.core.confirm_suction_hold());
+    ASSERT_TRUE(t.core.monitor_return());
+    t.position[0] = 0.;
+    const auto r = t.tick(0, 1, 0);
+    ASSERT_EQ(r.reason, "RETURN_MONITOR");
+    EXPECT_FALSE(r.emit);
+    if (overload) {
+      EXPECT_EQ(t.tick(50, 0, 50).phase, sa::Phase::FAULT);
+    } else {
+      t.position[0] = -.04;
+      EXPECT_EQ(t.tick(0, 0, 0).reason, "RETURN_TRAVEL_LIMIT");
+    }
+    t.core.stop();
+    EXPECT_FALSE(t.core.monitor_return());
+  }
+}
+
 TEST(Rpz, ContinuousSearchStopsWithoutBoxAndPreservesWrenchGuard)
 {
   auto p = parameters();

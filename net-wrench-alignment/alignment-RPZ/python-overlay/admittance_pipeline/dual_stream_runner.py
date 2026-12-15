@@ -8,6 +8,8 @@ from robot_cartesian_motion.motion import Command, Outcome
 from .contracts import validate
 from .core import array, model_digest, positive
 from .dual_tracking import DualTrackingSource
+from .tracking import TrackingSource
+from .return_path import AcceptedPath, endpoint_errors
 from .stream_runner import StreamRunner
 
 
@@ -24,22 +26,26 @@ class DualStreamRunner(StreamRunner):
             validate(target, cores[side], stamp_ns)
             if target.session_id != sessions[side]:
                 raise ValueError("SOURCE_SESSION_CHANGED")
+        if len(self.sides) == 1:
+            return pair
         skew = abs(pair["left"].source_ns - pair["right"].source_ns)
         if skew > round(positive(self.settings["max_pair_skew_s"], "max_pair_skew_s") * 1e9):
             raise ValueError("DUAL_TARGET_TIME_SKEW")
         return pair
 
-    def execute_pair(self, cores, get_pair, cancel, report=lambda _: None, get_holding=lambda: ()):
+    def execute_pair(self, cores, get_pair, cancel, report=lambda _: None, get_holding=lambda: (),
+                     *, return_session=None):
         if self.blocked:
             return Outcome(error_code="stop_unconfirmed", message="Previous stop was not confirmed")
         outcome = Outcome()
         reason = ""
+        trace = None
         try:
             first = get_pair()
             if not first or set(first) != set(self.sides) or cancel.is_set():
                 raise ValueError("PAIR_UNAVAILABLE_BEFORE_ACQUIRE")
             sessions = {side: first[side].session_id for side in self.sides}
-            left = first["left"]
+            left = first[self.sides[0]]
             command = Command(left.arm, left.frame_id, tuple(left.target_xyz), (0., 0., 0.), 0., 0.)
             model, begin = self.gateway.open(command, cancel)
             model_id = model_digest(model.xml)
@@ -48,9 +54,17 @@ class DualStreamRunner(StreamRunner):
                 if cores[side].model_id != model_id or (chain.base, chain.tip) != (
                         first[side].frame_id, first[side].tcp_frame):
                     raise ValueError(f"RUNTIME_MODEL_OR_TCP_MISMATCH:{side}")
-            source = DualTrackingSource(model, begin["positions"], self.settings,
-                                        held_positions=begin["hold_reference"]["positions"])
+            held = begin["hold_reference"]["positions"]
+            if len(self.sides) == 1:
+                source = TrackingSource(model, begin["positions"], left.arm, self.settings, held_positions=held)
+            else:
+                source = DualTrackingSource(model, begin["positions"], self.settings, held_positions=held)
             ns = lambda key: round(self.settings[key] * 1e9)
+            if return_session is not None:
+                trace = AcceptedPath(ns("spacing_s"), return_session.limits.max_points)
+                p_positions = dict(begin["positions"])
+                endpoint_errors(model, p_positions, dict(zip(model.names, source.anchor.q)),
+                                self.sides, return_session.limits, self.settings["anchor_joint_tolerance"])
             initial = self.gateway.sample()["rolling"]["ros_time_ns"]
             self.check_pair(get_pair(), cores, sessions, initial)
             stream = CurrentStream(source, begin["parameters"], initial + ns("initial_lead_s"),
@@ -59,7 +73,10 @@ class DualStreamRunner(StreamRunner):
             stopping_since = None
             while True:
                 snapshot = self.gateway.sample()["rolling"]
-                stream.acknowledge(snapshot)
+                if trace is None:
+                    stream.acknowledge(snapshot)
+                else:
+                    trace.acknowledge(stream, snapshot)
                 if stream.finished:
                     report({"stage": "holding", "rolling_sequence": stream.sequence,
                             "holding_stamp_ns": snapshot["ros_time_ns"]})
@@ -76,7 +93,10 @@ class DualStreamRunner(StreamRunner):
                                               len(actual[side]), "anchor_tolerance")
                             if np.any(tolerance <= 0) or np.any(abs(actual[side] - pair[side].q0) > tolerance):
                                 raise ValueError(f"ACTUAL_ANCHOR_MISMATCH:{side}")
-                        source.set_targets(pair, get_holding())
+                        if len(self.sides) == 1:
+                            source.set_target(pair[left.arm])
+                        else:
+                            source.set_targets(pair, get_holding())
                     except (ValueError, KeyError) as exc:
                         reason = str(exc)
                         cancel.set()
@@ -111,10 +131,14 @@ class DualStreamRunner(StreamRunner):
                     time.sleep(self.settings["period_s"])
                 else:
                     cancel.wait(self.settings["period_s"])
+            if trace is not None and not reason and return_session.can_return():
+                self._hold()
+                self._retrace(trace.reverse(source), model, model_id, p_positions, return_session, report)
             outcome.error_code = reason
             outcome.message = reason or "Requested dual stream stop completed"
         except Exception as exc:
-            outcome.error_code = getattr(exc, "code", type(exc).__name__)
+            outcome.error_code = getattr(exc, "code", None) or (
+                str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
             outcome.message = str(exc)
         finally:
             try:
@@ -135,3 +159,70 @@ class DualStreamRunner(StreamRunner):
                 self.blocked = True
                 outcome.error_code, outcome.message = "stop_unconfirmed", str(exc)
         return outcome
+
+    def _hold(self):
+        self.gateway.stop()
+        deadline = time.monotonic() + self.settings["stop_timeout_s"]
+        while time.monotonic() < deadline:
+            if self.gateway.stopped():
+                return
+            time.sleep(.02)
+        raise ValueError("RETURN_HOLD_TIMEOUT")
+
+    def _retrace(self, path, model, model_id, p_positions, session, report):
+        limits = session.limits
+        tolerance = self.settings["anchor_joint_tolerance"]
+        gateway = self.gateway
+        if path.end_ns >= limits.return_timeout_s * 1e9:
+            raise ValueError("RETURN_DURATION_EXCEEDS_TIMEOUT")
+        start = dict(zip(model.names, path.anchor.q))
+        gateway.sample()
+        endpoint_errors(model, self._actual(), start, self.sides, limits, tolerance)
+        # Check the complete splice curve before any reverse window is submitted.
+        for i in range(0, len(path.points)-1, 32):
+            session.guard()
+            gateway.sample()
+            path.validate(path.points[i:i+33])
+        session.await_clearance(path, model_id, model.names, gateway)
+        session.guard()
+        _, begin = gateway.resume()
+        endpoint_errors(model, begin["positions"], start, self.sides, limits, tolerance)
+        held = begin["hold_reference"]["positions"]
+        if any(held[n] != start[n] for n in model.names):
+            raise ValueError("RETURN_ANCHOR_CHANGED")
+        ns = lambda key: round(self.settings[key] * 1e9)
+        initial = gateway.sample()["rolling"]["ros_time_ns"]
+        stream = CurrentStream(path, begin["parameters"], initial+ns("initial_lead_s"),
+                               spacing_ns=path.spacing, lead_ns=ns("replace_lead_s"),
+                               horizon_ns=ns("horizon_s"))
+        deadline = time.monotonic() + limits.return_timeout_s
+        while True:
+            session.guard()
+            if time.monotonic() >= deadline:
+                raise ValueError("RETURN_TIMEOUT")
+            snapshot = gateway.sample()["rolling"]
+            stream.acknowledge(snapshot)
+            if stream.finished:
+                break
+            window = stream.propose(snapshot["ros_time_ns"], np.zeros(6))
+            if window is not None:
+                now = gateway.sample()["rolling"]["ros_time_ns"]
+                at = window["replace_from"]
+                if at["sec"]*10**9 + at["nanosec"]-now <= begin["parameters"]["replace_lead_ms"]*10**6:
+                    raise ValueError("RETURN_PLANNING_TOO_LATE")
+                session.guard()
+                stream.sent(gateway.publish(window))
+                report({"stage": "returning", "rolling_sequence": stream.sequence})
+            session.abort.wait(self.settings["period_s"])
+        self._hold()
+        session.guard()
+        final = gateway.sample()["rolling"]
+        errors = endpoint_errors(model, self._actual(), p_positions, self.sides, limits, tolerance)
+        session.guard()
+        session.arrived(errors, final["ros_time_ns"])
+        report({"stage": "holding", "holding_stamp_ns": final["ros_time_ns"],
+                "rolling_sequence": stream.sequence})
+
+    def _actual(self):
+        with self.gateway.console._lock:
+            return dict(self.gateway.console.robot.positions)

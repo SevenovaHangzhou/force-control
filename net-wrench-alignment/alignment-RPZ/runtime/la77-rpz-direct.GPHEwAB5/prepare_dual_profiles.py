@@ -7,7 +7,10 @@ import sys
 import yaml
 
 
-def render(deployment, output):
+def render(deployment, output, return_policy=None, arm="both"):
+    sides = ("left", "right") if arm == "both" else (arm,)
+    if arm not in ("left", "right", "both") or (arm != "both" and not return_policy):
+        raise ValueError("INVALID_RETURN_ARM")
     active = deployment / "active-model"
     output.mkdir(parents=True, exist_ok=True)
     existing = yaml.safe_load((active / "stream-r2-20.yaml").read_text())
@@ -17,7 +20,14 @@ def render(deployment, output):
     paired["auto_start_from_input_switch"] = False
     paired["execution"].update({key: motion[key] for key in ("arm_config", "jog_config", "joint_state_topic")})
     paired["stream"]["max_pair_skew_s"] = 0.025
-    for side in ("left", "right"):
+    if return_policy:
+        from admittance_pipeline.return_path import ReturnLimits
+        policy = json.loads(Path(return_policy).read_text())
+        ReturnLimits(**policy)
+        paired["return_to_p"] = policy
+    for section in ("arms", "inputs", "suggestion_topics"):
+        paired[section] = {}
+    for side in sides:
         tag = "-left" if side == "left" else ""
         bridge = json.loads((active / f"pipeline-r2{tag}-20.json").read_text())
         bridge["model_path"] = paired["model_path"]
@@ -32,4 +42,4 @@ def render(deployment, output):
 
 
 if __name__ == "__main__":
-    render(*(Path(arg).resolve() for arg in sys.argv[1:]))
+    render(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), *sys.argv[3:])

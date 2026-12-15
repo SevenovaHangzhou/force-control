@@ -15,6 +15,8 @@ from std_srvs.srv import SetBool, Trigger
 from .contracts import from_message, validate
 from .dual_stream_runner import DualStreamRunner
 from .stream_node import StreamNode
+from .return_session import ReturnSession
+from .return_path import ReturnLimits
 
 
 SIDES = ("left", "right")
@@ -49,12 +51,21 @@ def number(report, key):
 
 class DualExecution(StreamNode):
     """Keep arm-local RPZ on its own ROS interface and serialize Rolling writes."""
+    fresh_ns = FRESH_NS
 
     def __init__(self):
         super().__init__()
-        if len(self.cores) != 2 or set(self.cores) != set(SIDES) or self.auto_start or self.runner is None:
+        self.return_limits = None
+        self.return_session = None
+        self.sides = SIDES
+        if "return_to_p" in self.config:
+            self.return_limits = ReturnLimits(**self.config["return_to_p"])
+            self.sides = tuple(s for s in SIDES if s in self.cores)
+        if not self.sides or set(self.cores) != set(self.sides) or self.auto_start or self.runner is None:
             raise ValueError("DUAL_EXECUTION_CONFIG_REQUIRED")
+        self.group = "both" if len(self.sides) == 2 else self.sides[0]
         self.runner = DualStreamRunner(self.runner.gateway, self.config["stream"])
+        self.runner.sides = self.sides
         self.reports = {}
         self.sessions = {}
         self.holding_arms = set()
@@ -76,8 +87,12 @@ class DualExecution(StreamNode):
         self.create_subscription(String, "/motion/rpz/precontact_reached", self.on_ready, 10)
         self.create_subscription(String, "/motion/rpz/end", self.on_end, 10)
         self.create_subscription(String, "/motion/rpz/suction_confirmed", self.on_suction, 10)
+        if self.return_limits:
+            self.plan_pub = self.create_publisher(String, "/motion/rpz/return_plan", 1)
+            self.create_subscription(String, "/motion/rpz/return_clearance", self.on_clearance, 10)
+            self.create_subscription(String, "/motion/rpz/suction_lost", self.on_loss, 10)
         self.arm_clients = {}
-        for side in SIDES:
+        for side in self.sides:
             prefix = f"/rpz_direct/{side}/alignment"
             self.create_subscription(DiagnosticArray, f"{prefix}/status",
                                      lambda message, s=side: self.read_status(s, message), 10)
@@ -89,9 +104,29 @@ class DualExecution(StreamNode):
                 "input": self.create_client(SetBool, f"/rpz_dual_{side}_adapter/set_input_enabled"),
                 "suction": self.create_client(Trigger, f"{prefix}/confirm_suction_hold"),
             }
+            if self.return_limits:
+                self.arm_clients[side]["monitor"] = self.create_client(Trigger, f"{prefix}/monitor_return")
 
     def now(self):
         return self.get_clock().now().nanoseconds
+
+    def send_plan(self, text):
+        self.plan_pub.publish(String(data=text))
+
+    def on_clearance(self, msg):
+        request = self.read_command(msg)
+        with self.lock:
+            if self.return_session:
+                self.return_session.accept_clearance(request)
+
+    def on_loss(self, msg):
+        request = self.read_command(msg)
+        with self.lock:
+            if (self.return_session and self.task and request.get("task_id") == self.task
+                    and request.get("side") in self.sides):
+                self.end_reason = "SUCTION_LOST:" + request["side"]
+                self.return_session.abort.set()
+                self.cancel.set()
 
     def read_status(self, side, msg):
         if len(msg.status) != 1:
@@ -126,7 +161,7 @@ class DualExecution(StreamNode):
 
     def publish_result(self, task, status, reason, **details):
         self.result.publish(String(data=json.dumps({
-            "task_id": task, "side": "both", "status": status, "reason": reason, "stamp_ns": self.now(),
+            "task_id": task, "side": self.group, "status": status, "reason": reason, "stamp_ns": self.now(),
             **details,
         })))
 
@@ -141,7 +176,13 @@ class DualExecution(StreamNode):
             if self.task or self.runner.blocked or not self.accepting:
                 self.publish_result(key, "REJECTED", "DUAL_EXECUTION_BUSY_OR_BLOCKED")
                 return
-            if not all(request.get(f"{side}_ready") is True for side in SIDES):
+            if request.get("return_to_p", False) is not bool(self.return_limits):
+                self.publish_result(key, "REJECTED", "RETURN_MODE_MISMATCH")
+                return
+            if self.return_limits and (request.get("side") != self.group or self.expect_no_box):
+                self.publish_result(key, "REJECTED", "RETURN_ARM_MISMATCH")
+                return
+            if not all(request.get(f"{side}_ready") is True for side in self.sides):
                 self.publish_result(key, "REJECTED", "BOTH_ARMS_AT_PRECONTACT_REQUIRED")
                 return
             if (not self.qualified("IDLE") or self.count_publishers("/rt/arms/rolling/target_batch") != 1
@@ -162,14 +203,17 @@ class DualExecution(StreamNode):
             for slot in self.targets.values():
                 slot.release()
                 slot.latest = None
-            self.task, self.active, self.stage = key, "both", "TARE"
+            self.return_session = ReturnSession(self, self.return_limits) if self.return_limits else None
+            self.task, self.active, self.stage = key, self.group, "TARE"
             self.worker = threading.Thread(target=self.run_task, args=(key,), name="dual-rpz")
             self.worker.start()
 
     def on_end(self, msg):
         request = self.read_command(msg)
         with self.lock:
-            if request and request["task_id"] == self.task and not self.cancel.is_set():
+            if request and request["task_id"] == self.task and (self.return_session or not self.cancel.is_set()):
+                if self.return_session:
+                    self.return_session.abort.set()
                 self.end_reason = "OPERATOR_ENDED"
                 self.cancel.set()
                 self.publish_result(self.task, "STOP_PENDING", self.end_reason)
@@ -177,7 +221,7 @@ class DualExecution(StreamNode):
     def current_side(self, side):
         report = self.reports.get(side, {})
         if (self.task and self.stage == "TRACKING" and not self.expect_no_box
-                and not self.cancel.is_set() and side in SIDES
+                and not self.cancel.is_set() and side in self.sides
                 and side not in self.search_holds and side not in self.suction_confirmed
                 and report.get("session") == self.sessions.get(side)
                 and fresh(report.get("source_stamp_ns"), self.now())
@@ -196,10 +240,11 @@ class DualExecution(StreamNode):
     def on_suction(self, msg):
         request = self.read_command(msg)
         side = request.get("side")
-        if side not in SIDES or not fresh(request.get("stamp_ns"), self.now(), 500_000_000):
+        if side not in self.sides or not fresh(request.get("stamp_ns"), self.now(), 500_000_000):
             return
         with self.lock:
-            if (request["task_id"] != self.task or not self.current_side(side)
+            if (request["task_id"] != self.task or request["stamp_ns"] < self.accepted_ns
+                    or not self.current_side(side)
                     or side in self.suction_requests):
                 return
             client = self.arm_clients[side]["suction"]
@@ -219,7 +264,9 @@ class DualExecution(StreamNode):
     def stop(self, _, response):
         with self.lock:
             response.success = self.task is not None
-            if self.task and not self.cancel.is_set():
+            if self.task and (self.return_session or not self.cancel.is_set()):
+                if self.return_session:
+                    self.return_session.abort.set()
                 self.end_reason = "OPERATOR_ENDED"
                 self.cancel.set()
         response.message = "Wait for the task result"
@@ -227,13 +274,17 @@ class DualExecution(StreamNode):
 
     def receive(self, side, msg):
         with self.lock:
-            if self.task is None or self.stage not in ("PAIRING", "TRACKING") or self.cancel.is_set():
+            returning = self.return_session and self.stage in ("TRACKING", "RETURN_CHECK", "RETURNING_TO_P")
+            if self.task is None or (not returning and (
+                    self.stage not in ("PAIRING", "TRACKING") or self.cancel.is_set())):
                 return
             try:
                 self.targets[side].accept(validate(from_message(msg), self.cores[side], self.now()))
             except (ValueError, TypeError) as exc:
                 self.targets[side].latest = None
-                if self.stage == "TRACKING":
+                if self.stage == "TRACKING" or returning:
+                    if self.return_session:
+                        self.return_session.abort.set()
                     self.end_reason = f"{side}:{msg.reason if not msg.valid else exc}"
                     self.cancel.set()
 
@@ -246,7 +297,7 @@ class DualExecution(StreamNode):
             and fresh(report.get("source_stamp_ns"), now)
             and (phase != "SEARCHING" or report.get("tare_ready") == "true"
                  and report.get("output_valid") == "true")
-            for side in SIDES
+            for side in self.sides
         )
 
     def wait_until(self, predicate, reason, timeout=4.0, *, ending=False):
@@ -270,7 +321,7 @@ class DualExecution(StreamNode):
         try:
             self.wait_until(lambda: all(future.done() for _, future in pending.values()),
                             f"DUAL_{operation.upper()}_TIMEOUT", ending=ending)
-            for side in SIDES:
+            for side in self.sides:
                 if side not in pending or not pending[side][1].result().success:
                     raise ValueError(f"{side}:DUAL_{operation.upper()}_REJECTED")
         finally:
@@ -280,10 +331,10 @@ class DualExecution(StreamNode):
 
     def paired(self):
         with self.lock:
-            pair = {side: self.targets[side].latest for side in SIDES}
+            pair = {side: self.targets[side].latest for side in self.sides}
             if any(target is None for target in pair.values()):
                 return None
-            sessions = {side: pair[side].session_id for side in SIDES}
+            sessions = {side: pair[side].session_id for side in self.sides}
             try:
                 return self.runner.check_pair(pair, self.cores, sessions, self.now())
             except ValueError:
@@ -291,7 +342,7 @@ class DualExecution(StreamNode):
 
     def get_pair(self):
         with self.lock:
-            for side in SIDES:
+            for side in self.sides:
                 report = self.reports.get(side, {})
                 if (not fresh(report.get("source_stamp_ns"), self.now())
                         or report.get("session") != self.sessions.get(side) or report.get("phase") == "FAULT"):
@@ -322,9 +373,10 @@ class DualExecution(StreamNode):
                     self.holding_arms.add(side)
                 if report.get("search_limit_held") == "true":
                     self.search_holds.add(side)
-            if len(self.get_holding()) == 2 and not self.valve_deadline and not self.suction_requests:
-                self.cancel.set()
-            return {side: self.targets[side].latest for side in SIDES}
+            if len(self.get_holding()) == len(self.sides) and not self.valve_deadline and not self.suction_requests:
+                if not self.return_session or self.return_session.should_finish():
+                    self.cancel.set()
+            return {side: self.targets[side].latest for side in self.sides}
 
     def get_holding(self):
         with self.lock:
@@ -342,7 +394,7 @@ class DualExecution(StreamNode):
     def details(self, state, reason):
         sides = {}
         seats = {}
-        for side in SIDES:
+        for side in self.sides:
             report = self.reports.get(side, {})
             if report.get("session") != self.sessions.get(side):
                 report = {}
@@ -378,7 +430,7 @@ class DualExecution(StreamNode):
             self.call_both("start")
             self.wait_until(lambda: self.qualified("SEARCHING"), "DUAL_TARE_NOT_READY")
             with self.lock:
-                self.sessions = {side: self.reports[side]["session"] for side in SIDES}
+                self.sessions = {side: self.reports[side]["session"] for side in self.sides}
                 self.stage = "PAIRING"
             self.call_both("input", enable=True)
             self.wait_until(self.paired, "NO_FRESH_TARGET_PAIR")
@@ -390,8 +442,9 @@ class DualExecution(StreamNode):
                     self.targets[side].bind(target.session_id)
                 self.stage = "TRACKING"
             attempted = True
+            extra = {"return_session": self.return_session} if self.return_session else {}
             outcome = self.runner.execute_pair(self.cores, self.get_pair, self.cancel,
-                                               self.report_progress, self.get_holding)
+                                               self.report_progress, self.get_holding, **extra)
             with self.lock:
                 reason = self.end_reason or outcome.error_code
                 self.hold_ns = self.progress.get("holding_stamp_ns") if outcome.stopped else None
@@ -399,6 +452,11 @@ class DualExecution(StreamNode):
                     reason = "ROLLING_HOLD_TIMEOUT"
                 elif self.end_reason == "OPERATOR_ENDED" and outcome.success:
                     state, reason = "ENDED", self.end_reason
+                elif self.return_session:
+                    if outcome.success and not reason and self.return_session.result["returned_to_p"]:
+                        state, reason = "SUCCEEDED", "RETURNED_TO_P_AND_HOLDING"
+                    elif not reason:
+                        reason = "RETURN_NOT_CONFIRMED"
                 elif outcome.success and not reason and len(self.search_holds) == 2:
                     peaks = {side: number(self.reports.get(side, {}), "search_peak_force_n") for side in SIDES}
                     failed = next((side for side, peak in peaks.items() if peak is None or peak > 4 / 3), None)
@@ -432,6 +490,11 @@ class DualExecution(StreamNode):
                     if state != "FAILED":
                         state, reason = "FAILED", str(exc)
             with self.lock:
+                if self.return_session:
+                    if self.return_session.abort.is_set() and state == "SUCCEEDED":
+                        state, reason = "FAILED", self.end_reason or "RETURN_ABORTED"
+                    details.update(self.return_session.result, handoff_ready=state == "SUCCEEDED")
+                    self.return_session = None
                 self.publish_result(key, state, reason, **details)
                 self.get_logger().info(json.dumps({"task_id": key, "status": state, "reason": reason, **details}))
                 self.finished.append(key)
@@ -447,7 +510,7 @@ class DualExecution(StreamNode):
             (report := self.reports.get(side, {})).get("in_hold_window") == "true"
             and fresh(report.get("source_stamp_ns"), self.now())
             and report.get("session") == self.sessions.get(side)
-            for side in SIDES
+            for side in self.sides
         )
 
     def valid_finish(self, side):
@@ -461,11 +524,15 @@ class DualExecution(StreamNode):
         if self.bridge:
             self.bridge.console.poll_authority()
         with self.lock:
-            message = {"task_id": self.task, "side": "both", "state": self.stage,
+            message = {"task_id": self.task, "side": self.group, "state": self.stage,
                        "stamp_ns": self.now(), "both_in_window": self.in_window(),
                        "rolling_sequence": self.progress.get("rolling_sequence"),
                        "planning_ms": self.progress.get("planning_ms")}
-            for side in SIDES:
+            if self.return_session:
+                message.update(self.return_session.result)
+                if self.stage == "TRACKING" and self.return_session.waiting_since and not self.cancel.is_set():
+                    message["state"] = "WAIT_SUCTION"
+            for side in self.sides:
                 report = self.reports.get(side, {})
                 message[side] = {key: report.get(key) for key in (
                     "phase", "reason", "session", "source_stamp_ns", "in_window", "in_entry_window",
@@ -478,6 +545,8 @@ class DualExecution(StreamNode):
     def request_shutdown(self):
         with self.lock:
             self.accepting = False
+            if self.return_session:
+                self.return_session.abort.set()
             if self.task is not None and not self.cancel.is_set():
                 self.end_reason = "OPERATOR_ENDED"
         super().request_shutdown()
