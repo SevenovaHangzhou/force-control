@@ -59,6 +59,9 @@ class NetWrenchNode(Node):
         # DDS registration and executor startup can exceed the age limit. The
         # first acquisition callback establishes the live cursor, exactly once.
         self.source = None
+        self.cpu_start = time.process_time_ns()
+        self.interval_start = time.monotonic_ns()
+        self.max_poll_ns = self.max_poll_cycles = 0
         self.source_parameters = dict(domain=get('source_domain'), directory=get('shm_directory'),
                                       segment=get('shm_segment'), age_s=get('source_max_age_s'),
                                       expected_slaves=get('expected_slaves'))
@@ -69,17 +72,18 @@ class NetWrenchNode(Node):
                                '; source attaches on first acquisition')
 
     def poll(self):
+        started = time.monotonic_ns()
         try:
             if self.source is None:
                 self.source = WristSource(self.compensator, **self.source_parameters)
-            _, samples = self.source.read()
+            batch, samples = self.source.read()
+            self.max_poll_cycles = max(self.max_poll_cycles, len(batch.seqs))
             for side, rows in samples.items():
                 self.valid[side] = rows['valid']
                 if not len(rows['stamp_ns']):
                     continue
-                net, raw, load = self.compensator.compensate(side, rows['raw_counts'], rows['positions'])
-                self.latest_positions[side] = (int(rows['stamp_ns'][-1]),
-                    {name: values[-1:] for name, values in rows['positions'].items()})
+                net, raw, load = self.compensator.compensate_rows(side, rows)
+                self.latest_positions[side] = (int(rows['stamp_ns'][-1]), rows['positions'])
                 for index, stamp in enumerate(rows['stamp_ns']):
                     self.publish_wrench(side, 'external_wrench', stamp, net[index])
                     if self.auxiliary:
@@ -87,6 +91,7 @@ class NetWrenchNode(Node):
                         self.publish_wrench(side, 'predicted_load', stamp, load[index])
                 self.count[side] += len(rows['stamp_ns'])
             self.last_error = '' if all(self.valid.values()) else 'Waiting for fresh wrist samples'
+            self.max_poll_ns = max(self.max_poll_ns, time.monotonic_ns() - started)
         except Exception as exc:
             self.faulted = True
             self.last_error = str(exc)
@@ -114,7 +119,8 @@ class NetWrenchNode(Node):
         for side, publisher in self.valid_pubs.items():
             latest = self.latest_positions[side]
             if self.valid[side] and latest is not None:
-                stamp, positions = latest
+                stamp, batch_positions = latest
+                positions = {name: values[-1:] for name, values in batch_positions.items()}
                 gravity = self.compensator.gravity[side].gravity(positions)[0]
                 q = [positions[name][0] for name in self.compensator.bundle['sides'][side]['joint_names']]
                 self.coverage_status[side] = dict(self.training_support.assess(side, gravity, q), source_stamp_ns=stamp)
@@ -125,6 +131,9 @@ class NetWrenchNode(Node):
             self.coverage_pubs[side].publish(Bool(data=supported))
 
     def publish_diagnostics(self):
+        now, cpu = time.monotonic_ns(), time.process_time_ns()
+        cpu_pct = 100. * (cpu-self.cpu_start) / max(1, now-self.interval_start)
+        self.interval_start, self.cpu_start = now, cpu
         message = DiagnosticArray()
         message.header.stamp = self.get_clock().now().to_msg()
         for side in self.valid:
@@ -136,6 +145,8 @@ class NetWrenchNode(Node):
             status.message = ('Source healthy; within empirical training support; accuracy not certified' if supported
                               else 'Source healthy; outside empirical training support or assessment pending') if self.valid[side] else self.last_error
             values = dict(published=self.count[side], ring_gaps=self.source.gaps if self.source else 0,
+                                   process_cpu_pct=cpu_pct, max_poll_us=self.max_poll_ns / 1000.,
+                                   max_poll_cycles=self.max_poll_cycles,
                                    writer_pid=self.source.reader.writer_pid if self.source else 0,
                                    source_cycles=self.source.total_cycles if self.source else 0,
                                    source_valid=self.valid[side], static_only=True, automatic_tare=False,
@@ -152,6 +163,7 @@ class NetWrenchNode(Node):
                 status.values.append(KeyValue(key=key, value=str(value)))
             message.status.append(status)
         self.diagnostics.publish(message)
+        self.max_poll_ns = self.max_poll_cycles = 0
 
     def destroy_node(self):
         self.valid = dict.fromkeys(self.valid, False)

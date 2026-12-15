@@ -8,7 +8,7 @@
 
 | 模块与职责 | 集成版本（main） | 开发分支 | 版本与验证记录 |
 | --- | --- | --- | --- |
-| LA77 净力与 RPZ 导纳贴合 · 从双腕采样到贴稳、停稳和交权 | [全程源码地图与流程图](https://github.com/SevenovaHangzhou/force-control/tree/main/la77-rpz) · [净力 r6](la77-rpz/la77-dual-net-wrench/r6/) · [贴合 r2.4](la77-rpz/rpz/) | [codex/la77-rpz](https://github.com/SevenovaHangzhou/force-control/tree/codex/la77-rpz/la77-rpz) | [净力记录](la77-rpz/la77-dual-net-wrench/CHANGELOG.md) · [贴合记录](la77-rpz/rpz/CHANGELOG.md) |
+| LA77 净力与 RPZ 导纳贴合 · 从双腕采样到贴稳、停稳和交权 | [全程源码地图与流程图](https://github.com/SevenovaHangzhou/force-control/tree/main/la77-rpz) · [净力 r6](la77-rpz/net-wrench/dual-a10/) · [贴合 r2.4](la77-rpz/rpz/) | [codex/la77-rpz](https://github.com/SevenovaHangzhou/force-control/tree/codex/la77-rpz/la77-rpz) | [净力记录](la77-rpz/net-wrench/CHANGELOG.md) · [贴合记录](la77-rpz/rpz/CHANGELOG.md) |
 | 末端笛卡尔导纳 · 由净力和净力矩计算末端位姿修正量 | [v0.1.0 影子节点](https://github.com/SevenovaHangzhou/force-control/tree/main/cartesian-admittance) | [codex/cartesian-admittance](https://github.com/SevenovaHangzhou/force-control/tree/codex/cartesian-admittance/cartesian-admittance) | [验证与仿真](cartesian-admittance/CHANGELOG.md) |
 | 关节空间导纳 · 连杆接触估计、关节柔顺与仿真 | [融合候选与 T37](https://github.com/SevenovaHangzhou/force-control/tree/main/joint-space-admittance) | [codex/joint-admittance](https://github.com/SevenovaHangzhou/force-control/tree/codex/joint-admittance/joint-space-admittance) | [更新记录](joint-space-admittance/CHANGELOG.md) · [只读测试台 v0.5](joint-space-admittance/testbench/) |
 

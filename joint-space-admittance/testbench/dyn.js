@@ -7,7 +7,7 @@
       a_i 关节轴、p_i 关节轴上一点、c_j 连杆质心，都在根坐标系里；g = model.gravity。
       等于重力势能对关节角的偏导，单测里用数值求导核对。符号按 URDF 关节正方向；
       驱动器电流的正方向是否一致，要靠使能后的实测数据确认。
-   3. LA77 净力：和 force-control 仓库 la77-dual-net-wrench 节点（backend.cpp）同一套算式和常数。
+   3. LA77 净力：和 force-control 仓库 net-wrench 节点（backend.cpp）同一套算式和常数。
         down   = 重力方向单位向量，从根坐标系沿运动链转到传感器坐标系
         force  = mass_kg × 9.80665 × down
         torque = center_of_mass_sensor_m × force

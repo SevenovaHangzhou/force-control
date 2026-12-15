@@ -1,4 +1,5 @@
 """ROS 2 observer. Only private shadow topics, no motor or trajectory clients."""
+from collections import deque
 from functools import partial
 from pathlib import Path
 import json
@@ -32,15 +33,23 @@ class Shadow(Node):
         super().__init__('la77_cartesian_shadow')
         self.channels = {s:Channel(s) for s in ARMS}
         self.output = {}
+        self.messages = {}
         self.count = dict.fromkeys(ARMS, 0)
         self.received = self.count.copy()
-        self.age = {s:[] for s in ARMS}
+        # Normally 100 observations per 200 ms. Bound storage on a late timer.
+        self.age = {s:deque(maxlen=512) for s in ARMS}
+        self.age_drops = self.count.copy()
+        self.cpu_start = time.process_time_ns()
+        self.interval_start = time.monotonic_ns()
         self.health = self.create_publisher(String, '~/status', 2)
         self.create_subscription(DiagnosticArray, '/la77_net_wrench/diagnostics', self.diag, 2)
         qos = QoSProfile(depth=8, reliability=ReliabilityPolicy.BEST_EFFORT)
         for s, ch in self.channels.items():
             prefix = '/la77_net_wrench/'+s+'/'
             self.output[s] = self.create_publisher(TransformStamped, '~/'+s+'/predicted_delta', qos)
+            out = self.messages[s] = TransformStamped()
+            out.header.frame_id = s+'_tool0'
+            out.child_frame_id = s+'_shadow_target'
             self.create_subscription(WrenchStamped, prefix+'external_wrench', partial(self.wrench, ch), qos)
             for key in ['source_valid', 'coverage_supported']:
                 self.create_subscription(Bool, prefix+key, partial(self.flag, ch, key), 1)
@@ -79,15 +88,17 @@ class Shadow(Node):
         stamp = msg.header.stamp.sec*10**9 + msg.header.stamp.nanosec
         f, m = msg.wrench.force, msg.wrench.torque
         wall = time.time_ns()
-        self.age[s].append((wall-stamp)*1.e-6)
+        ages = self.age[s]
+        if len(ages) == ages.maxlen:
+            self.age_drops[s] += 1
+        ages.append(wall-stamp)
         self.received[s] += 1
         delta = ch.sample(stamp,wall,time.monotonic(),msg.header.frame_id,(f.x,f.y,f.z,m.x,m.y,m.z))
         if delta is None:
             return
-        out = TransformStamped()
+        # Default mutually exclusive callback group; publish converts synchronously.
+        out = self.messages[s]
         out.header.stamp = msg.header.stamp
-        out.header.frame_id = s+'_tool0'
-        out.child_frame_id = s+'_shadow_target'
         t, q = out.transform.translation, out.transform.rotation
         t.x,t.y,t.z = delta[:3]
         q.x,q.y,q.z,q.w = quaternion(*delta[3:])
@@ -95,16 +106,21 @@ class Shadow(Node):
         self.count[s] += 1
 
     def report(self):
+        now, cpu = time.monotonic_ns(), time.process_time_ns()
+        cpu_pct = 100. * (cpu-self.cpu_start) / max(1, now-self.interval_start)
+        self.interval_start, self.cpu_start = now, cpu
         data = {}
         for s,ch in self.channels.items():
             ages = sorted(self.age[s])
             self.age[s].clear()
             data[s] = dict(state=ch.state, reason=ch.reason, received=self.received[s],
-                           emitted=self.count[s], input_age_p99_ms=ages[int(len(ages)*.99)] if ages else None,
+                           emitted=self.count[s], input_age_p99_ms=ages[int(len(ages)*.99)]*1.e-6 if ages else None,
+                           age_window_evictions=self.age_drops[s],
                            flags={k:v[0] for k,v in ch.status.items()}, delta_m_rad=ch.x,
                            ready=ch.ready_since is not None and ch.state=='STANDBY'
                            and time.monotonic()-ch.ready_since>=1. and ch.healthy(time.monotonic()))
-        self.health.publish(String(data=json.dumps(dict(shadow_only=True, arms=data))))
+        self.health.publish(String(data=json.dumps(dict(shadow_only=True, arms=data,
+                                                       process_cpu_pct=cpu_pct))))
 
 
 def main():

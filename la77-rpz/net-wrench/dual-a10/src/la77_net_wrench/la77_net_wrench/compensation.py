@@ -98,6 +98,12 @@ class Compensator:
         physical = np.c_[m['mass'] * gravity, np.cross(m['first'], gravity)] + m['bias']
         return physical + correction
 
+    def compensate_rows(self, side, rows):
+        """Use the binding-ordered N x 7 matrix already gathered by WristSource."""
+        if self.backend == 'native':
+            return self.native.compensate(self.native_models[side], rows['joints'], rows['raw_counts'])
+        return self.compensate(side, rows['raw_counts'], rows['positions'])
+
     def compensate(self, side, raw_counts, positions):
         binding = self.bundle['sides'][side]
         q = np.column_stack([positions[name] for name in binding['joint_names']])

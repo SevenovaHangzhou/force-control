@@ -19,6 +19,7 @@ from rclpy.qos import QoSProfile,ReliabilityPolicy
 from admittance_trial_interfaces.msg import CartesianSuggestion
 from admittance_pipeline.node import AdmittanceNode,bounded_put,ns
 from rpz_stream_math import demand,project
+from check_rpz_arm_policy import pressure_axis
 
 
 class RPZBridge(AdmittanceNode):
@@ -33,6 +34,7 @@ class RPZBridge(AdmittanceNode):
                 self.destroy_subscription(sub);self._subs.remove(sub)
                 break
         self.rpz=yaml.safe_load(Path(self.declare_parameter('rpz_config','').value).read_text())['/**']['ros__parameters']
+        pressure_axis(self.rpz)
         assert self.cores[self.side].age*1000<=self.rpz['command_ttl_ms']
         assert self.switch_managed and not self.input_enabled,'Adapter must start disabled'
         self.rpz_node = self.declare_parameter('rpz_node', '/rpz/right/alignment').value.rstrip('/')

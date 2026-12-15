@@ -37,10 +37,15 @@ ANGULAR = Parameters(.18, 4., 18., 1.2, .10, .5, math.radians(3))
 def step(pos, velocity, load, p, dt):
     magnitude = math.hypot(*load)
     gain = max(0., 1.-p.deadband/magnitude) if magnitude else 0.
-    a = limit(tuple((f*gain-p.damping*v-p.stiffness*x)/p.mass
-                    for x, v, f in zip(pos, velocity, load)), p.accel)
-    v = limit(tuple(u+b*dt for u, b in zip(velocity, a)), p.speed)
-    x = tuple(r+u*dt for r, u in zip(pos, v))
+    # Fixed 3-vectors: avoid six generator/zip pairs per two-axis-group update.
+    mass, damping, stiffness = p.mass, p.damping, p.stiffness
+    px, py, pz = pos
+    vx, vy, vz = velocity
+    ax, ay, az = limit(((load[0]*gain-damping*vx-stiffness*px)/mass,
+                        (load[1]*gain-damping*vy-stiffness*py)/mass,
+                        (load[2]*gain-damping*vz-stiffness*pz)/mass), p.accel)
+    v = limit((vx+ax*dt, vy+ay*dt, vz+az*dt), p.speed)
+    x = px+v[0]*dt, py+v[1]*dt, pz+v[2]*dt
     if math.hypot(*x) > p.travel:
         x = limit(x, p.travel)
         outward = max(0., sum(i*j for i,j in zip(x,v))/(p.travel**2))
@@ -140,13 +145,15 @@ class Channel:
             self.invalidate('gap')
         self.last_stamp, self.receipt = stamp, now
         self.last = s
-        if math.hypot(*s[:3]) >= 30 or math.hypot(*s[3:]) >= 12:
+        force = math.hypot(s[0], s[1], s[2])
+        moment = math.hypot(s[3], s[4], s[5])
+        if force >= 30 or moment >= 12:
             self.invalidate('overload')
             return
         if not self.healthy(now):
             return
         if self.state == 'STANDBY':
-            if math.hypot(*s[:3])<=5 and math.hypot(*s[3:])<=1:
+            if force<=5 and moment<=1:
                 if self.ready_since is None:
                     self.ready_since = now
                 self.reason = ''

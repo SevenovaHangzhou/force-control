@@ -14,7 +14,7 @@ flowchart LR
     F -.-> I["120 s 原始记录"]
 ```
 
-已验证的桥接只订阅 `/rt_internal_state_broadcaster/dynamic_joint_states`，消息类型为 `control_msgs/msg/DynamicJointState`，订阅 QoS 为 Reliable、depth 5。反馈映射按关节名，输出每侧 J1 至 J7。桥接透传关节电流千分比，输出侧 `sensor_torque_mnm` 除以 1000 作为名义 N·m。LA77 原始六轴计数除以 10000，输出 N 和 N·m。浏览器使用关节树和连杆惯性计算重力力矩，净力采用原始六维力减理论重力和会话零偏。左右 10 杯吸盘随附件安装不同，质量与质心分别使用各自配置。 [桥接源码](../testbench/bridge/admittance_bridge.py) · [动力学源码](../testbench/dyn.js) · [LA77 净力模块](../../la77-rpz/la77-dual-net-wrench/)
+已验证的桥接只订阅 `/rt_internal_state_broadcaster/dynamic_joint_states`，消息类型为 `control_msgs/msg/DynamicJointState`，订阅 QoS 为 Reliable、depth 5。反馈映射按关节名，输出每侧 J1 至 J7。桥接透传关节电流千分比，输出侧 `sensor_torque_mnm` 除以 1000 作为名义 N·m。LA77 原始六轴计数除以 10000，输出 N 和 N·m。浏览器使用关节树和连杆惯性计算重力力矩，净力采用原始六维力减理论重力和会话零偏。左右 10 杯吸盘随附件安装不同，质量与质心分别使用各自配置。 [桥接源码](../testbench/bridge/admittance_bridge.py) · [动力学源码](../testbench/dyn.js) · [LA77 净力模块](../../la77-rpz/net-wrench/)
 
 ## 待接入的关节链
 

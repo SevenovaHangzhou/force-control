@@ -1,0 +1,478 @@
+--- a/src/integ_surface_alignment/CMakeLists.txt
++++ b/src/integ_surface_alignment/CMakeLists.txt
+@@ -1,5 +1,5 @@
+ cmake_minimum_required(VERSION 3.16)
+-project(integ_surface_alignment VERSION 0.1.0 LANGUAGES CXX)
++project(integ_surface_alignment VERSION 0.2.0 LANGUAGES CXX)
+
+ find_package(ament_cmake REQUIRED)
+ find_package(rclcpp REQUIRED)
+--- a/src/integ_surface_alignment/package.xml
++++ b/src/integ_surface_alignment/package.xml
+@@ -1,8 +1,8 @@
+ <?xml version="1.0"?>
+ <package format="3">
+   <name>integ_surface_alignment</name>
+-  <version>0.1.0</version>
+-  <description>Local Roll/Pitch surface alignment and robot-heading contact pressure regulation.</description>
++  <version>0.2.0</version>
++  <description>Local Roll/Pitch surface alignment with separate horizontal-side and top-suction pressure modes.</description>
+   <maintainer email="kkozia188@gmail.com">kkozia</maintainer>
+   <license>Apache-2.0</license>
+   <buildtool_depend>ament_cmake</buildtool_depend>
+--- a/src/integ_surface_alignment/include/integ_surface_alignment/forward.hpp
++++ b/src/integ_surface_alignment/include/integ_surface_alignment/forward.hpp
+@@ -7,10 +7,15 @@
+ namespace integ_surface_alignment
+ {
+
++enum class SurfaceMode { HORIZONTAL_SIDE, TOP_SUCTION };
++const char * surface_mode_name(SurfaceMode mode) noexcept;
++SurfaceMode surface_mode_from_string(const std::string & name);
++
+ struct ForwardParams
+ {
+   bool enabled{false};
+-  // Explicit unit vectors in the robot reference frame; forward is horizontal to up.
++  SurfaceMode surface_mode{SurfaceMode::HORIZONTAL_SIDE};  // Legacy configurations remain side mode.
++  // In the reference frame: side axis is horizontal; top axis is opposite up.
+   std::array<double, 3> axis_reference{};
+   std::array<double, 3> up_reference{};
+   double force_sign{0.0};  // Exactly +1 or -1; positive projected force means compression.
+--- a/src/integ_surface_alignment/src/forward.cpp
++++ b/src/integ_surface_alignment/src/forward.cpp
+@@ -53,6 +53,22 @@
+
+ }  // namespace
+
++const char * surface_mode_name(SurfaceMode mode) noexcept
++{
++  switch (mode) {
++    case SurfaceMode::HORIZONTAL_SIDE: return "horizontal_side";
++    case SurfaceMode::TOP_SUCTION: return "top_suction";
++  }
++  return "unknown";
++}
++
++SurfaceMode surface_mode_from_string(const std::string & name)
++{
++  if (name == "horizontal_side") { return SurfaceMode::HORIZONTAL_SIDE; }
++  if (name == "top_suction") { return SurfaceMode::TOP_SUCTION; }
++  throw std::invalid_argument("surface_mode must be horizontal_side or top_suction");
++}
++
+ std::string validate_forward_params(const ForwardParams & params)
+ {
+   if (!params.enabled) {
+@@ -70,8 +86,18 @@
+   for (std::size_t i = 0; i < params.axis_reference.size(); ++i) {
+     dot += (params.axis_reference[i] / axis_norm) * (params.up_reference[i] / up_norm);
+   }
+-  if (std::abs(dot) > unit_tolerance) {
+-    return "forward axis must be perpendicular to up in the reference frame";
++  switch (params.surface_mode) {
++    case SurfaceMode::HORIZONTAL_SIDE:
++      if (std::abs(dot) > unit_tolerance) {
++        return "horizontal_side axis must be perpendicular to up in the reference frame";
++      }
++      break;
++    case SurfaceMode::TOP_SUCTION:
++      if (std::abs(dot + 1.0) > unit_tolerance) {
++        return "top_suction axis must be opposite up in the reference frame";
++      }
++      break;
++    default: return "unknown surface_mode";
+   }
+   if (params.force_sign != 1.0 && params.force_sign != -1.0) {
+     return "forward force_sign must be +1 or -1";
+--- a/src/integ_surface_alignment/src/config.cpp
++++ b/src/integ_surface_alignment/src/config.cpp
+@@ -67,6 +67,7 @@
+   declare_parameter<std::vector<double>>("r_sc_m", std::vector<double>{});
+   declare_parameter<std::vector<double>>("q_c_s_xyzw", std::vector<double>{});
+   declare_parameter<bool>("forward.enabled", false);
++  declare_parameter<std::string>("surface_mode", "horizontal_side");
+   declare_parameter<std::vector<double>>("forward.axis_reference", std::vector<double>{});
+   declare_parameter<std::vector<double>>("forward.up_reference", std::vector<double>{});
+   for (const auto & field : forward_fields) {
+@@ -145,6 +146,7 @@
+   period_ = std::chrono::milliseconds(period);
+   queue_depth_ = static_cast<std::size_t>(depth);
+   policy_.forward = ForwardParams{};
++  policy_.forward.surface_mode = surface_mode_from_string(get_parameter("surface_mode").as_string());
+   policy_.forward.enabled = get_parameter("forward.enabled").as_bool();
+   if (policy_.forward.enabled) {
+     const auto axis = get_parameter("forward.axis_reference").as_double_array();
+--- a/src/integ_surface_alignment/src/node.cpp
++++ b/src/integ_surface_alignment/src/node.cpp
+@@ -456,6 +456,10 @@
+   add("angular_velocity_yaw", std::to_string(result.angular_velocity[2]));
+   add("cumulative_angle_rad", std::to_string(result.cumulative_angle));
+   add("forward_enabled", policy_.forward.enabled ? "true" : "false");
++  add("surface_mode", surface_mode_name(policy_.forward.surface_mode));
++  for (std::size_t i = 0; i < 3; ++i) {
++    add(std::string("pressure_axis_reference_") + "xyz"[i], std::to_string(policy_.forward.axis_reference[i]));
++  }
+   add("forward_backend", policy_.forward.enabled ? "pressure_damper" : "disabled");
+   add("translation_frame", reference_frame_);
+   add("delta_forward_m", std::to_string(result.delta_forward_m));
+--- a/src/integ_surface_alignment/test/test_forward.cpp
++++ b/src/integ_surface_alignment/test/test_forward.cpp
+@@ -39,6 +39,47 @@
+ constexpr double infinity = std::numeric_limits<double>::infinity();
+ constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+
++TEST(SurfaceModes, ParseAndRejectUnknownNames)
++{
++  EXPECT_EQ(surface_mode_from_string("horizontal_side"), SurfaceMode::HORIZONTAL_SIDE);
++  EXPECT_EQ(surface_mode_from_string("top_suction"), SurfaceMode::TOP_SUCTION);
++  EXPECT_STREQ(surface_mode_name(SurfaceMode::TOP_SUCTION), "top_suction");
++  EXPECT_THROW(surface_mode_from_string("auto"), std::invalid_argument);
++}
++
++TEST(SurfaceModes, TopApproachesDownAndRetractsUpInTheReferenceFrame)
++{
++  auto params = forward_params();
++  params.surface_mode = SurfaceMode::TOP_SUCTION;
++  params.axis_reference = {0., 0., -1.};
++  params.force_sign = -1.;
++  ASSERT_TRUE(validate_forward_params(params).empty());
++  // Synthetic cup faces down. Its -Z contact reaction points up in the world.
++  const std::array<double, 4> cup_down{1., 0., 0., 0.};
++  EXPECT_DOUBLE_EQ(project_forward_force(params, cup_down, {0, 0, -5, 0, 0, 0}), 5.);
++  const auto down = compose_target_preview(params, position, cup_down, {}, .01);
++  EXPECT_DOUBLE_EQ(down.position[0], position[0]);
++  EXPECT_DOUBLE_EQ(down.position[1], position[1]);
++  EXPECT_DOUBLE_EQ(down.position[2], position[2]-.01);
++  const auto up = compose_target_preview(params, position, cup_down, {}, -.01);
++  EXPECT_DOUBLE_EQ(up.position[2], position[2]+.01);
++}
++
++TEST(SurfaceModes, ModeGeometryDoesNotAcceptTheOtherModeOrUpwardApproach)
++{
++  auto params = forward_params();
++  params.surface_mode = SurfaceMode::TOP_SUCTION;
++  EXPECT_FALSE(validate_forward_params(params).empty());  // Horizontal is not top.
++  params.axis_reference = {0, 0, 1};
++  EXPECT_FALSE(validate_forward_params(params).empty());  // Up is not downward.
++  params.axis_reference = {0, 0, -1};
++  EXPECT_TRUE(validate_forward_params(params).empty());
++  params.surface_mode = SurfaceMode::HORIZONTAL_SIDE;
++  EXPECT_FALSE(validate_forward_params(params).empty());  // Vertical is not side.
++  params.surface_mode = static_cast<SurfaceMode>(99);
++  EXPECT_FALSE(validate_forward_params(params).empty());
++}
++
+ TEST(ForwardGeometry, DisabledParametersAreUnusedButDoNotPermitTranslationOrProjection)
+ {
+   ForwardParams params;
+--- a/src/integ_surface_alignment/test/test_rpz.cpp
++++ b/src/integ_surface_alignment/test/test_rpz.cpp
+@@ -149,3 +149,46 @@
+   EXPECT_NEAR(pressure, 5, 0.5);
+   EXPECT_EQ(t.core.result().phase, sa::Phase::ALIGNED_CANDIDATE);
+ }
++
++TEST(Rpz, TopPressureFeedbackConvergesWithVerticalMotionAndRetainsProtection)
++{
++  auto p = parameters();
++  p.forward.surface_mode = sa::SurfaceMode::TOP_SUCTION;
++  p.forward.axis_reference = {0, 0, -1};
++  p.forward.force_sign = -1;
++  p.axial_force_sign = -1;
++  sa::Core core(p);
++  const std::array<double, 4> cup_down{1, 0, 0, 0};
++  std::array<double, 3> position{};
++  double time = 0.;
++  ASSERT_TRUE(core.start(time, cup_down, position));
++  auto tick = [&](double pressure) {
++    time += .01;
++    const std::array<double, 6> wrench{0, 0, -pressure, 0, 0, 0};
++    const double projected = sa::project_forward_force(p.forward, cup_down, wrench);
++    return core.step({wrench, cup_down, time, .01, position, projected});
++  };
++  ASSERT_EQ(tick(3).phase, sa::Phase::WAIT_SETTLED);
++  ASSERT_TRUE(core.confirm_stopped(time));
++  auto result = tick(3);
++  ASSERT_GT(result.delta_forward_m, 0.);
++  auto preview = sa::compose_target_preview(p.forward, position, cup_down, result.delta_rpy, result.delta_forward_m);
++  EXPECT_LT(preview.position[2], 0.);
++  position = preview.position;
++  for (int i = 0; i < 600; ++i) {
++    result = tick(3 - 150*position[2]);
++    ASSERT_NE(result.phase, sa::Phase::FAULT) << result.reason;
++    position = sa::compose_target_preview(p.forward, position, cup_down, result.delta_rpy,
++      result.delta_forward_m).position;
++  }
++  EXPECT_NEAR(3 - 150*position[2], 5., .5);
++  EXPECT_EQ(result.phase, sa::Phase::ALIGNED_CANDIDATE);
++  EXPECT_DOUBLE_EQ(position[0], 0.);
++  EXPECT_DOUBLE_EQ(position[1], 0.);
++  result = tick(7);
++  EXPECT_LT(result.delta_forward_m, 0.);
++  EXPECT_EQ(tick(11).reason, "FORWARD_FORCE_LIMIT");
++  EXPECT_FALSE(core.result().emit);
++  core.stop();
++  EXPECT_DOUBLE_EQ(core.result().delta_forward_m, 0.);
++}
+--- a/src/integ_surface_alignment/test/test_node.cpp
++++ b/src/integ_surface_alignment/test/test_node.cpp
+@@ -470,3 +470,33 @@
+   inputs(5.0, 1.0); pump(std::chrono::milliseconds(15));
+   EXPECT_EQ(targets.size(), count);
+ }
++
++TEST_F(AlignmentNodeTest, TopModeIsReportedAndCannotChangeDuringAnActiveSession)
++{
++  auto config = forward_options();
++  auto overrides = config.parameter_overrides();
++  for (auto & value : overrides) {
++    if (value.get_name() == "forward.axis_reference") {
++      value = rclcpp::Parameter("forward.axis_reference", std::vector<double>{0, 0, -1});
++    }
++  }
++  overrides.emplace_back("surface_mode", "top_suction");
++  config.parameter_overrides(overrides);
++  setup_node(config);
++  ASSERT_TRUE(wait([&]() { return values["surface_mode"] == "top_suction"; }));
++  EXPECT_EQ(values["pressure_axis_reference_z"], "-1.000000");
++  EXPECT_FALSE(node->set_parameter(rclcpp::Parameter("surface_mode", "horizontal_side")).successful);
++  EXPECT_EQ(node->deactivate().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_INACTIVE);
++  EXPECT_EQ(node->cleanup().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED);
++}
++
++TEST_F(AlignmentNodeTest, TopModeWithHorizontalAxisFailsConfiguration)
++{
++  auto config = forward_options();
++  auto overrides = config.parameter_overrides();
++  overrides.emplace_back("surface_mode", "top_suction");
++  config.parameter_overrides(overrides);
++  node = std::make_shared<sa::SurfaceAlignmentNode>(config);
++  executor.add_node(node->get_node_base_interface());
++  EXPECT_EQ(node->configure().id(), lifecycle_msgs::msg::State::PRIMARY_STATE_UNCONFIGURED);
++}
+--- a/src/integ_surface_alignment/config/unconfigured.yaml
++++ b/src/integ_surface_alignment/config/unconfigured.yaml
+@@ -1,65 +1,61 @@
+-# Intentionally incomplete. Physical parameters require commissioning evidence.
+-# This starts the process; configure must reject this template until filled.
++# Unconfigured generic horizontal-side template; fill physical fields before configure.
+ /**:
+   ros__parameters:
+     update_period_ms: 20
+     queue_depth: 8
+-    wrench_topic: ""
+-    pose_topic: ""
+-    input_frame: ""
+-    cup_frame: ""
+-    reference_frame: ""
+-    # Wrong-size typed placeholders: replace with reviewed 3-vector / 4-quaternion.
+-    # Humble cannot load an untyped empty array from a parameter file.
+-    r_sc_m: [0.0]
+-    q_c_s_xyzw: [0.0]
++    wrench_topic: ''
++    pose_topic: ''
++    input_frame: ''
++    cup_frame: ''
++    reference_frame: ''
++    r_sc_m:
++    - 0.0
++    q_c_s_xyzw:
++    - 0.0
+     input_timeout_ms: 0.0
+     pose_sync_tolerance_ms: 0.0
+     command_ttl_ms: 0.0
+-
+-    # Optional robot-heading pressure regulation. Physical fields must be supplied explicitly.
+-    # Both vectors use reference_frame, which must be explicitly bound to the stationary robot body.
+-    # No assumed +X/+Z axis, and no physical defaults. These placeholders are invalid if enabled.
+     forward:
+       enabled: false
+-      axis_reference: [0.0]           # Unit vector towards the robot front, not cup-local Z
+-      up_reference: [0.0]             # Reviewed unit normal to the horizontal plane
+-      force_sign: 0.0                 # +/-1; positive projected force means compression
++      axis_reference:
++      - 0.0
++      up_reference:
++      - 0.0
++      force_sign: 0.0
+       target_force_n: 0.0
+       force_deadband_n: 0.0
+-      aligned_force_error_n: 0.0       # Completion band >= force_deadband_n
++      aligned_force_error_n: 0.0
+       force_limit_n: 0.0
+-      gain_m_per_n_s: 0.0             # Signed m/(N*s); verify physical response direction
++      gain_m_per_n_s: 0.0
+       max_speed_mps: 0.0
+       max_acceleration_mps2: 0.0
+       max_step_m: 0.0
+-      max_cumulative_m: 0.0           # Absolute suggested path budget; never refunded
+-      max_offset_m: 0.0               # Measured and proposed distance from session origin
++      max_cumulative_m: 0.0
++      max_offset_m: 0.0
+       aligned_speed_mps: 0.0
+-
+-    # All zeros below are invalid placeholders, not commissioning defaults.
+     policy:
+-      gain_roll: 0.0                    # Signed rad / (s * N * m)
+-      gain_pitch: 0.0                   # Signed rad / (s * N * m)
+-      moment_deadband_roll: 0.0         # N*m
+-      moment_deadband_pitch: 0.0        # N*m
+-      axial_force_sign: 0.0             # Must be +1.0 or -1.0; compression is positive
+-      contact_force_on: 0.0             # N; enter contact
+-      contact_force_off: 0.0            # N; leave contact, below contact_force_on
+-      axial_force_min: 0.0              # N; alignment completion lower bound
+-      axial_force_max: 0.0              # N; alignment completion upper bound
+-      axial_force_limit: 0.0            # N; absolute compression/tension protection
+-      lateral_force_max: 0.0            # N; hypot(Fx,Fy)
+-      moment_norm_max: 0.0              # N*m; norm(Mx,My,Mz)
+-      aligned_moment_roll: 0.0          # N*m
+-      aligned_moment_pitch: 0.0         # N*m
+-      aligned_angular_speed: 0.0        # rad/s; generated correction speed
+-      stable_duration_s: 0.0            # s
+-      contact_loss_timeout_s: 0.0        # s
+-      operation_timeout_s: 0.0          # s; whole alignment session
+-      max_dt_s: 0.0                     # s; maximum processing interval
+-      wrench_lowpass_hz: 0.0            # Hz
+-      max_angular_speed: 0.0            # rad/s; combined Roll/Pitch
+-      max_angular_acceleration: 0.0     # rad/s^2; combined Roll/Pitch
+-      max_step_angle: 0.0               # rad; combined single increment
+-      max_cumulative_angle: 0.0         # rad; path budget and angle from initial pose
++      gain_roll: 0.0
++      gain_pitch: 0.0
++      moment_deadband_roll: 0.0
++      moment_deadband_pitch: 0.0
++      axial_force_sign: 0.0
++      contact_force_on: 0.0
++      contact_force_off: 0.0
++      axial_force_min: 0.0
++      axial_force_max: 0.0
++      axial_force_limit: 0.0
++      lateral_force_max: 0.0
++      moment_norm_max: 0.0
++      aligned_moment_roll: 0.0
++      aligned_moment_pitch: 0.0
++      aligned_angular_speed: 0.0
++      stable_duration_s: 0.0
++      contact_loss_timeout_s: 0.0
++      operation_timeout_s: 0.0
++      max_dt_s: 0.0
++      wrench_lowpass_hz: 0.0
++      max_angular_speed: 0.0
++      max_angular_acceleration: 0.0
++      max_step_angle: 0.0
++      max_cumulative_angle: 0.0
++    surface_mode: horizontal_side
+--- a/stream/rpz_stream_math.py
++++ b/stream/rpz_stream_math.py
+@@ -11,7 +11,34 @@
+ from admittance_pipeline.contracts import validate
+
+
++def configured_axis(params):
++    mode = params.get('surface_mode', 'horizontal_side')
++    axis = array(params['forward']['axis_reference'],3,'pressure_axis')
++    up = array(params['forward']['up_reference'],3,'up')
++    if abs(np.linalg.norm(axis)-1.)>1e-6 or abs(np.linalg.norm(up)-1.)>1e-6:
++        raise ValueError('RPZ_AXIS_NOT_UNIT')
++    axis = axis/np.linalg.norm(axis)
++    dot = float(axis@(up/np.linalg.norm(up)))
++    if mode == 'horizontal_side':
++        if abs(dot)>1e-6:raise ValueError('RPZ_SIDE_AXIS_NOT_HORIZONTAL')
++    elif mode == 'top_suction':
++        if abs(dot+1.)>1e-6:raise ValueError('RPZ_TOP_AXIS_NOT_DOWN')
++    else:
++        raise ValueError('RPZ_UNKNOWN_SURFACE_MODE')
++    return axis
++
++
+ def demand(values, now_ns, params):
++    axis = configured_axis(params)
++    mode = params.get('surface_mode', 'horizontal_side')
++    # Legacy diagnostics without a mode are accepted only for legacy side mode.
++    if values.get('surface_mode', 'horizontal_side') != mode:
++        raise ValueError('RPZ_SURFACE_MODE_MISMATCH')
++    axis_keys = ['pressure_axis_reference_'+a for a in 'xyz']
++    if mode == 'top_suction' or 'surface_mode' in values:
++        reported = array([float(values[k]) for k in axis_keys],3,'reported_axis')
++        if not np.allclose(reported,axis,rtol=0.,atol=1.1e-6):
++            raise ValueError('RPZ_PRESSURE_AXIS_MISMATCH')
+     stamp = int(values['source_stamp_ns'])
+     session = int(values['session'])
+     if session <= 0 or stamp <= 0 or not 0 <= now_ns - stamp < round(params['command_ttl_ms']*1e6):
+@@ -66,8 +93,7 @@
+     if (np.linalg.norm(cup_force)>params['forward']['force_limit_n'] or
+             np.linalg.norm(cup_torque)>params['policy']['moment_norm_max']):
+         raise ValueError('WRENCH_LIMIT')
+-    axis = array(params['forward']['axis_reference'],3,'heading')
+-    axis /= np.linalg.norm(axis)
++    axis = configured_axis(params)
+     omega = cup_r @ omega_cup
+     # v_cup = v_tcp + omega cross (p_cup-p_tcp); preserve the real B8 cup origin.
+     requested = np.r_[axis*linear - np.cross(omega,cup_p-t0[:3,3]),omega]
+--- a/stream/rpz_stream_bridge.py
++++ b/stream/rpz_stream_bridge.py
+@@ -18,7 +18,7 @@
+ from rclpy.qos import QoSProfile,ReliabilityPolicy
+ from admittance_trial_interfaces.msg import CartesianSuggestion
+ from admittance_pipeline.node import AdmittanceNode,bounded_put,ns
+-from rpz_stream_math import demand,project
++from rpz_stream_math import demand,project,configured_axis
+
+
+ class RPZBridge(AdmittanceNode):
+@@ -31,6 +31,7 @@
+                 self.destroy_subscription(sub);self._subs.remove(sub)
+                 break
+         self.rpz=yaml.safe_load(Path(self.declare_parameter('rpz_config','').value).read_text())['/**']['ros__parameters']
++        configured_axis(self.rpz)
+         assert self.cores['right'].age*1000<=self.rpz['command_ttl_ms']
+         assert self.switch_managed and not self.input_enabled,'Adapter must start disabled'
+         self._subs.append(self.create_subscription(DiagnosticArray,'/rpz/right/alignment/status',self.on_rpz,10))
+--- a/stream/test_rpz_stream.py
++++ b/stream/test_rpz_stream.py
+@@ -5,10 +5,10 @@
+ import yaml
+ from scipy.spatial.transform import Rotation
+ from admittance_pipeline.configuration import load
+-from rpz_stream_math import demand,project
++from rpz_stream_math import demand,project,configured_axis
+
+ ROOT=Path(__file__).resolve().parent.parent
+-PARAMS=yaml.safe_load((ROOT/'config/right.rpz.yaml').read_text())['/**']['ros__parameters']
++PARAMS=yaml.safe_load((ROOT/'config/right.side.rpz.yaml').read_text())['/**']['ros__parameters']
+ Q=[-1.13448665066558,1.3089529968377605,-.349100471493037,1.5707723583450859,-.00013182647395870717,.6980211796124935,-1.5708202952447072]
+
+ def values(stamp=1_000_000_000,**updates):
+@@ -51,6 +51,22 @@
+   with self.assertRaisesRegex(ValueError,'WRENCH_LIMIT'):project(self.core,PARAMS,values(),Q,[0,0,-36,0,0,0],3,1_001_000_000)
+   p=copy.deepcopy(PARAMS);p['reference_frame']='wrong'
+   with self.assertRaisesRegex(ValueError,'FRAME_MISMATCH'):project(self.core,p,values(),Q,[0,0,-20,0,0,0],3,1_001_000_000)
++ def test_top_mode_keeps_cup_motion_vertical(self):
++  p=copy.deepcopy(PARAMS);p['surface_mode']='top_suction'
++  p['forward']['up_reference']=[0.,0.,1.];p['forward']['axis_reference']=[0.,0.,-1.]
++  v=values(surface_mode='top_suction',pressure_axis_reference_x='0',pressure_axis_reference_y='0',pressure_axis_reference_z='-1')
++  r=project(self.core,p,v,Q,[0,0,-20,0,0,0],1,1_001_000_000)
++  tcp,_=self.core.chain.fk_jacobian(Q);sensor,_=self.core.sensor.fk_jacobian(Q)
++  cup_p=sensor[:3,3]+sensor[:3,:3]@np.array(p['r_sc_m'])
++  cup_v=np.array(r.requested_twist[:3])+np.cross(r.requested_twist[3:],cup_p-tcp[:3,3])
++  np.testing.assert_allclose(cup_v,[0,0,-.01],atol=1e-12)
++ def test_modes_and_axes_cannot_be_mixed_in_stream(self):
++  p=copy.deepcopy(PARAMS);p['surface_mode']='top_suction'
++  with self.assertRaisesRegex(ValueError,'NOT_DOWN'):configured_axis(p)
++  p['forward']['up_reference']=[0.,0.,1.];p['forward']['axis_reference']=[0.,0.,-1.]
++  with self.assertRaisesRegex(ValueError,'MODE_MISMATCH'):demand(values(),1_001_000_000,p)
++  v=values(surface_mode='top_suction',pressure_axis_reference_x='1',pressure_axis_reference_y='0',pressure_axis_reference_z='0')
++  with self.assertRaisesRegex(ValueError,'AXIS_MISMATCH'):demand(v,1_001_000_000,p)
+
+ class BridgeTests(unittest.TestCase):
+  @classmethod
+@@ -65,7 +81,7 @@
+   from rpz_stream_bridge import RPZBridge
+   from rclpy.parameter import Parameter
+   from std_msgs.msg import String
+-  self.node=RPZBridge(parameter_overrides=[Parameter('config',value=str(ROOT/'config/pipeline-rpz.json')),Parameter('rpz_config',value=str(ROOT/'config/right.rpz.yaml'))])
++  self.node=RPZBridge(parameter_overrides=[Parameter('config',value=str(ROOT/'config/pipeline-rpz.json')),Parameter('rpz_config',value=str(ROOT/'config/right.side.rpz.yaml'))])
+   self.node.on_model(String(data=(ROOT/'config/current-model.urdf').read_text()))
+   self.quality(True)
+  def tearDown(self):self.node.destroy_node()

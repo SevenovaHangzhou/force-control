@@ -1,0 +1,75 @@
+{
+  "status": "proposal_not_applied",
+  "destination_repository_head_at_import": "c0245500a7cbfb4b3c5013b725b7e7fed7814d4a",
+  "base_package": "LA77_RPZ箱面贴合_20261205",
+  "base_package_version": "0.1.0",
+  "candidate_package": "LA77_RPZ侧吸顶吸_20261214",
+  "candidate_package_version": "0.2.0",
+  "patch_files": [
+    {
+      "path": "src/integ_surface_alignment/CMakeLists.txt",
+      "base_sha256": "7b3ce229bc686a87b69c2308899e51bb473183778c5f03b0c1f5df0020e13b89",
+      "candidate_sha256": "e87b32de519326cb1b56df87e633d9a6d39c934bac6e5308df6f4aa41124af1c"
+    },
+    {
+      "path": "src/integ_surface_alignment/package.xml",
+      "base_sha256": "051471ccf2d0ead77803598c8ce46725d27129882b334177df1b76cd316241cf",
+      "candidate_sha256": "e7bc6c747634656adbbbf9c38586d8dcd48deba3079269ab7c9cd5986e2b906d"
+    },
+    {
+      "path": "src/integ_surface_alignment/include/integ_surface_alignment/forward.hpp",
+      "base_sha256": "d64d2dd0a3a99556e60eaf509b5fb4e661a759815b89727559d8f22129908d6f",
+      "candidate_sha256": "3b991e2c2a5da53efaec362c9620e8b719c3686c05638082ee10219d509892f5"
+    },
+    {
+      "path": "src/integ_surface_alignment/src/forward.cpp",
+      "base_sha256": "1186ff0d4497019cabe5e3998e57491100ce23b83ddb77fa501dcb1f1edccc48",
+      "candidate_sha256": "1cabcba63a25fe615133c4f99069dc3879ba81b54d4d56278d7318c9041d11af"
+    },
+    {
+      "path": "src/integ_surface_alignment/src/config.cpp",
+      "base_sha256": "af8ebf04305300e43854feaf81c93fce90ae5d2ea39cb5683eafa3a76641ce5b",
+      "candidate_sha256": "6009b4f4f9bd4dd6cd723b4c48d2290acb9f4626244d166b8adbc95b7cf03b62"
+    },
+    {
+      "path": "src/integ_surface_alignment/src/node.cpp",
+      "base_sha256": "688b5ca28893354f78504cacd540eac6007a0fdfdc83d746846edf6e12fe2962",
+      "candidate_sha256": "55b84cafdfabd815514d8a752bf29e08127ead2884f547f31e2fe73de152cf3c"
+    },
+    {
+      "path": "src/integ_surface_alignment/test/test_forward.cpp",
+      "base_sha256": "adc33a18a84b3c1122bdb89bafeba793ce63fa4fdd6217b46a79737fdd6bd880",
+      "candidate_sha256": "e8b27c37d574a9ef9783ff76b7be8186fb70086b0480dc355b37021ca55a4fad"
+    },
+    {
+      "path": "src/integ_surface_alignment/test/test_rpz.cpp",
+      "base_sha256": "cca15f599221414945095e66216adf9f1da047fc0af1df471d910340d8be9486",
+      "candidate_sha256": "af3e2e84f53fb507ba1d23bbbe74f2e7b5c85eba3839b61b1b96157249856c69"
+    },
+    {
+      "path": "src/integ_surface_alignment/test/test_node.cpp",
+      "base_sha256": "7b1d8691a24678e4d9142030763a5c3a7dcc225fee7d7414ebf3e0d3bf9fc6c2",
+      "candidate_sha256": "e18b92ea66fa9640632f905f3b68fcb21006762c660c49c2dbddf12ee35998a7"
+    },
+    {
+      "path": "src/integ_surface_alignment/config/unconfigured.yaml",
+      "base_sha256": "8a9457f5b8cdf16dbcb896b0610150b15a1e9a630809963bc3c6b0f71b1d6849",
+      "candidate_sha256": "d6b09dbfe0bab387d90de018f8ff31abba90f66a7e09233a72c26a6929980679"
+    },
+    {
+      "path": "stream/rpz_stream_math.py",
+      "base_sha256": "7ef979d8c482979c2eadff1082fbb529a741fdc88de0f79370c62741c4b80c92",
+      "candidate_sha256": "f05f7e7e7fe455fbc97044a02f29cdb7b8ea30d19b092af47f785f10006203d8"
+    },
+    {
+      "path": "stream/rpz_stream_bridge.py",
+      "base_sha256": "776e9bb1194b2b4e063f5827554766d56a24044dc9353da0305791cdd62e050a",
+      "candidate_sha256": "c7563f8b2b4a11dfdee09b576079689212f0251d7173c3fb5c420144e7619232"
+    },
+    {
+      "path": "stream/test_rpz_stream.py",
+      "base_sha256": "02e81b37ef02edcbbcf15bee5509da83e527ee0127322f78ff3c080e6ebc17a1",
+      "candidate_sha256": "86bfa985ffa73c05d99dbd86b4e1a1b58b172658c8e500d8530e928579ff2585"
+    }
+  ]
+}

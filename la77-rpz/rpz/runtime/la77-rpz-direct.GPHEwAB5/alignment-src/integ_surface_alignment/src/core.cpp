@@ -253,7 +253,7 @@ void Core::reset()
   offset_at_4n_.reset();
   previous_compression_.reset();
   previous_search_offset_.reset();
-  effective_gain_ = params_.forward.estimate_top_stiffness ?
+  effective_gain_ = params_.forward.top_suction() ?
     std::copysign(std::min(std::abs(params_.forward.gain_m_per_n_s),
     params_.forward.top_candidate_gain_m_per_n_s), params_.forward.gain_m_per_n_s) :
     params_.forward.gain_m_per_n_s;
@@ -597,7 +597,7 @@ Result Core::step(const Input & input)
     if (!std::isfinite(desired_forward)) {
       fail("NONFINITE_FORWARD_CORRECTION"); return result_;
     }
-    const double speed_cap = searching && p.estimate_top_stiffness ?
+    const double speed_cap = searching && p.top_suction() ?
       std::min(p.top_search_speed_mps, p.max_speed_mps) : p.max_speed_mps;
     const double limit = std::min(speed_cap, p.max_step_m / input.dt);
     forward_max_change = p.max_acceleration_mps2 * input.dt;

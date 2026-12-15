@@ -378,3 +378,27 @@ TEST(Rpz, TopStiffnessUsesMeasuredTravelAndOnlyReducesGain)
   EXPECT_NEAR(*t.core.result().contact_stiffness_n_per_m, 3000., 1e-6);
   EXPECT_NEAR(t.core.result().forward_gain_m_per_n_s, .0004, 1e-10);
 }
+
+TEST(Rpz, ExplicitTopSearchDoesNotRequireStiffnessEstimation)
+{
+  auto p = parameters();
+  p.forward.continuous_search = true;
+  p.forward.stop_on_stable_force = true;
+  p.forward.approach_offset_limit_m = .06;
+  p.forward.surface_mode = sa::SurfaceMode::TOP_SUCTION;
+  p.forward.top_search_speed_mps = .001;
+  p.forward.axis_reference = {0., 0., -1.};
+  ASSERT_TRUE(sa::validate_forward_params(p.forward).empty());
+  Trial t(p);
+  for (int i = 0; i < 10; ++i) { t.tick(0., 0., 0., .01); }
+  const auto & result = t.core.result();
+  ASSERT_EQ(result.phase, sa::Phase::WAIT_CONTACT);
+  EXPECT_GT(result.forward_velocity_mps, 0.);
+  EXPECT_LE(result.forward_velocity_mps, .001);
+  EXPECT_FALSE(result.contact_stiffness_n_per_m);
+  p.forward.axis_reference = {1., 0., 0.};
+  EXPECT_FALSE(sa::validate_forward_params(p.forward).empty());
+  p.forward.surface_mode = sa::SurfaceMode::HORIZONTAL_SIDE;
+  p.forward.estimate_top_stiffness = true;
+  EXPECT_FALSE(sa::validate_forward_params(p.forward).empty());
+}

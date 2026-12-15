@@ -1,0 +1,62 @@
+# Incomplete commissioning template: zero/wrong-size fields deliberately reject configure.
+# Pressure axis: side perpendicular to up; top opposite up. No assumed reference-frame X/Z.
+/**:
+  ros__parameters:
+    update_period_ms: 20
+    queue_depth: 8
+    wrench_topic: /la77_home_20261205/right/channels/right/external_wrench
+    pose_topic: /rpz/right/actual_cup_pose
+    input_frame: right_ft_sensor_link
+    cup_frame: ''
+    reference_frame: ''
+    r_sc_m:
+    - 0.0
+    q_c_s_xyzw:
+    - 0.0
+    input_timeout_ms: 0.0
+    pose_sync_tolerance_ms: 0.0
+    command_ttl_ms: 0.0
+    forward:
+      enabled: true
+      axis_reference:
+      - 0.0
+      up_reference:
+      - 0.0
+      force_sign: 0.0
+      target_force_n: 15.3
+      force_deadband_n: 0.0
+      aligned_force_error_n: 0.0
+      force_limit_n: 0.0
+      gain_m_per_n_s: 0.0
+      max_speed_mps: 0.0
+      max_acceleration_mps2: 0.0
+      max_step_m: 0.0
+      max_cumulative_m: 0.0
+      max_offset_m: 0.0
+      aligned_speed_mps: 0.0
+    policy:
+      gain_roll: 0.0
+      gain_pitch: 0.0
+      moment_deadband_roll: 0.0
+      moment_deadband_pitch: 0.0
+      axial_force_sign: 0.0
+      contact_force_on: 0.0
+      contact_force_off: 0.0
+      axial_force_min: 0.0
+      axial_force_max: 0.0
+      axial_force_limit: 0.0
+      lateral_force_max: 0.0
+      moment_norm_max: 0.0
+      aligned_moment_roll: 0.0
+      aligned_moment_pitch: 0.0
+      aligned_angular_speed: 0.0
+      stable_duration_s: 0.0
+      contact_loss_timeout_s: 0.0
+      operation_timeout_s: 0.0
+      max_dt_s: 0.0
+      wrench_lowpass_hz: 0.0
+      max_angular_speed: 0.0
+      max_angular_acceleration: 0.0
+      max_step_angle: 0.0
+      max_cumulative_angle: 0.0
+    surface_mode: horizontal_side

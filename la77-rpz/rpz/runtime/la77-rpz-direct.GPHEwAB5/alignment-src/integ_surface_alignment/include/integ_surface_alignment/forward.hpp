@@ -2,10 +2,13 @@
 #define INTEG_SURFACE_ALIGNMENT__FORWARD_HPP_
 
 #include <array>
+#include <optional>
 #include <string>
 
 namespace integ_surface_alignment
 {
+
+enum class SurfaceMode { HORIZONTAL_SIDE, TOP_SUCTION };
 
 struct ForwardParams
 {
@@ -26,7 +29,13 @@ struct ForwardParams
   double follow_ratio{0.75};
   double rotation_feedforward_gain{1.0};
   double approach_offset_limit_m{0.0};
-  // Explicit unit vectors in the robot reference frame; forward is horizontal to up.
+  // Older profiles selected top suction by enabling stiffness estimation.
+  std::optional<SurfaceMode> surface_mode;
+  bool top_suction() const noexcept
+  {
+    return surface_mode ? *surface_mode == SurfaceMode::TOP_SUCTION : estimate_top_stiffness;
+  }
+  // Reference-frame approach axis and physical up.
   std::array<double, 3> axis_reference{};
   std::array<double, 3> up_reference{};
   double force_sign{0.0};  // Exactly +1 or -1; positive projected force means compression.

@@ -399,6 +399,9 @@ TEST_F(AlignmentNodeTest, ForwardSessionProducesOneCombinedTargetAndResetsWithLi
   inputs(5.0, 1.0);
   ASSERT_TRUE(wait([&]() { return !targets.empty() && !translations.empty() && !outputs.empty(); }));
   EXPECT_EQ(values["forward_backend"], "pressure_damper");
+  EXPECT_EQ(values["surface_mode"], "horizontal_side");
+  EXPECT_EQ(values["pressure_axis_reference_x"], "1.000000");
+  EXPECT_FALSE(node->set_parameter(rclcpp::Parameter("surface_mode", "top_suction")).successful);
   EXPECT_GT(translations.back().vector.x, 0.0);
   EXPECT_DOUBLE_EQ(translations.back().vector.y, 0.0);
   EXPECT_DOUBLE_EQ(translations.back().vector.z, 0.0);

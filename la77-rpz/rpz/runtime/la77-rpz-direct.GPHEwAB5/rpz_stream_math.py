@@ -9,9 +9,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 from admittance_pipeline.core import Result, array
 from admittance_pipeline.contracts import validate
+from check_rpz_arm_policy import check_report
 
 
 def demand(values, now_ns, params, *, dual_hold=False):
+    check_report(params, values)
     stamp = int(values['source_stamp_ns'])
     session = int(values['session'])
     if session <= 0 or stamp <= 0 or not 0 <= now_ns - stamp < round(params['command_ttl_ms']*1e6):

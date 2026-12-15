@@ -88,6 +88,7 @@ SurfaceAlignmentNode::SurfaceAlignmentNode(const rclcpp::NodeOptions & options)
   declare_parameter<double>("valve.max_forward_m", 0.01);
   declare_parameter<double>("valve.tension_limit_n", 0.0);
   declare_parameter<bool>("forward.enabled", false);
+  declare_parameter<std::string>("surface_mode", "");
   declare_parameter<bool>("forward.stop_on_stable_force", false);
   declare_parameter<bool>("forward.cumulative_from_feedback", false);
   declare_parameter<bool>("forward.continuous_search", false);
@@ -178,6 +179,14 @@ void SurfaceAlignmentNode::read_config()
   period_ = std::chrono::milliseconds(period);
   queue_depth_ = static_cast<std::size_t>(depth);
   policy_.forward = ForwardParams{};
+  const auto mode = get_parameter("surface_mode").as_string();
+  if (mode == "horizontal_side") {
+    policy_.forward.surface_mode = SurfaceMode::HORIZONTAL_SIDE;
+  } else if (mode == "top_suction") {
+    policy_.forward.surface_mode = SurfaceMode::TOP_SUCTION;
+  } else if (!mode.empty()) {
+    throw std::invalid_argument("surface_mode must be horizontal_side or top_suction");
+  }
   tare_duration_s_ = get_parameter("tare.duration_s").as_double();
   sliding_tare_ = get_parameter("tare.sliding").as_bool();
   stable_tare_ = get_parameter("tare.mean_stability").as_bool();

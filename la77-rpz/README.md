@@ -1,6 +1,6 @@
 # LA77 双臂净力与 RPZ 导纳贴合
 
-[净力 r6](la77-dual-net-wrench/r6/) · [贴合 r2.4](rpz/) · [全程源码地图](#source-map) · [单臂运控接口](rpz/运控接入接口.md) · [双臂任务回执](rpz/双臂联调.md)
+[净力 r6](net-wrench/dual-a10/) · [贴合 r2.4](rpz/) · [全程源码地图](#source-map) · [单臂运控接口](rpz/运控接入接口.md) · [双臂任务回执](rpz/双臂联调.md)
 
 **2026-12-15 目录合并。** r6 负责回答“吸盘受了多大的外力和力矩”，RPZ 负责依据轴向力和弯矩调整进给与倾角。两者共用一个维护目录，仍有各自的进程、版本和测试记录。净力可独立订阅。通用六维拖动和关节柔顺不参与这条贴合流程。
 
@@ -57,16 +57,16 @@ flowchart TD
 
 | 环节 | 从这里读源码 | 重点核对 |
 | --- | --- | --- |
-| 01 现场配置 | [导入 A10](la77-dual-net-wrench/r6/import_profile.py) · [启动入口](la77-dual-net-wrench/r6/start-a10.sh) | 侧别、模型、共享内存来源、启动标识与本次零偏 |
-| 02 同步读取 | [source.py](la77-dual-net-wrench/r6/src/la77_net_wrench/la77_net_wrench/source.py) | 快照时序、传感器计数去重、左右侧数据有效性 |
-| 03 净力计算 | [Python](la77-dual-net-wrench/r6/src/la77_net_wrench/la77_net_wrench/compensation.py) · [C++](la77-dual-net-wrench/r6/src/la77_net_wrench/native/compensation.cpp) | 原始计数除以 10000，再扣除本侧零偏、工具重力及它对传感器原点的力矩。保留方向，尚未补偿惯性 |
-| 04 发布与诊断 | [node.py](la77-dual-net-wrench/r6/src/la77_net_wrench/la77_net_wrench/node.py) · [coverage.py](la77-dual-net-wrench/r6/src/la77_net_wrench/la77_net_wrench/coverage.py) | `WrenchStamped`、源时间戳、`source_valid`、`coverage_supported` 与诊断 |
+| 01 现场配置 | [导入 A10](net-wrench/dual-a10/import_profile.py) · [启动入口](net-wrench/dual-a10/start-a10.sh) | 侧别、模型、共享内存来源、启动标识与本次零偏 |
+| 02 同步读取 | [source.py](net-wrench/dual-a10/src/la77_net_wrench/la77_net_wrench/source.py) | 快照时序、传感器计数去重、左右侧数据有效性 |
+| 03 净力计算 | [Python](net-wrench/dual-a10/src/la77_net_wrench/la77_net_wrench/compensation.py) · [C++](net-wrench/dual-a10/src/la77_net_wrench/native/compensation.cpp) | 原始计数除以 10000，再扣除本侧零偏、工具重力及它对传感器原点的力矩。保留方向，尚未补偿惯性 |
+| 04 发布与诊断 | [node.py](net-wrench/dual-a10/src/la77_net_wrench/la77_net_wrench/node.py) · [coverage.py](net-wrench/dual-a10/src/la77_net_wrench/la77_net_wrench/coverage.py) | `WrenchStamped`、源时间戳、`source_valid`、`coverage_supported` 与诊断 |
 | 05 任务入口 | [分臂编排](rpz/runtime/la77-rpz-direct.GPHEwAB5/right-rpz-r2.py) · [双臂入口](rpz/runtime/la77-rpz-direct.GPHEwAB5/run-dual-rpz-r2.sh) · [左侧发现](rpz/runtime/la77-rpz-direct.GPHEwAB5/check-left-net.py) · [右侧发现](rpz/runtime/la77-rpz-direct.GPHEwAB5/check-right-net.py) | 预接触、净力发布者、生命周期、Rolling 写入权和任务编号 |
 | 06 同步与参考点 | [吸盘位姿](rpz/motion-integration/motion_cup_pose.launch.py) · [输入与去皮](rpz/runtime/la77-rpz-direct.GPHEwAB5/alignment-src/integ_surface_alignment/src/node.cpp) · [参数](rpz/runtime/la77-rpz-direct.GPHEwAB5/alignment-src/integ_surface_alignment/src/config.cpp) | 对齐实际位姿，核对传感器到吸盘的平移和旋转。力矩换参考点需计入力臂 |
 | 07 贴合控制 | [状态与姿态](rpz/runtime/la77-rpz-direct.GPHEwAB5/alignment-src/integ_surface_alignment/src/core.cpp) · [轴向进给](rpz/runtime/la77-rpz-direct.GPHEwAB5/alignment-src/integ_surface_alignment/src/forward.cpp) | 前探、首触、力误差、倾角修正、贴稳与保护 |
 | 08 运动建议 | [执行桥](rpz/runtime/la77-rpz-direct.GPHEwAB5/rpz_stream_bridge.py) · [运动计算](rpz/runtime/la77-rpz-direct.GPHEwAB5/rpz_stream_math.py) | 按力样本时间戳配对反馈，输出受约束的运动建议 |
 | 09 单写入与停稳 | [单臂](rpz/python-overlay/admittance_pipeline/stream_runner.py) · [双臂](rpz/python-overlay/admittance_pipeline/dual_execution.py) · [联合跟踪](rpz/python-overlay/admittance_pipeline/dual_stream_runner.py) | 目标配对、单侧先停、双侧保持、制动及回执 |
-| 10 回溯 | [录制](rpz/runtime/la77-rpz-direct.GPHEwAB5/record-rpz-r2.sh) · [净力验证](la77-dual-net-wrench/r6/verify.py) · [贴合验证](rpz/verification/r2/) | 按任务、侧别、源时间对照力、姿态、建议、执行结果与真空 |
+| 10 回溯 | [录制](rpz/runtime/la77-rpz-direct.GPHEwAB5/record-rpz-r2.sh) · [净力验证](net-wrench/dual-a10/verify.py) · [贴合验证](rpz/verification/r2/) | 按任务、侧别、源时间对照力、姿态、建议、执行结果与真空 |
 
 <a id="compatibility"></a>
 
@@ -78,6 +78,6 @@ flowchart TD
 | 发布者发现 | 旧检查脚本查找 `wrench_compensation_node` 和生命周期服务。双臂入口发现两侧都缺失时会调用现场 `start-net.sh` | 新增 r6 识别和状态检查，确保净力只有一个来源。仅重映射话题仍可能触发旧节点启动 |
 | 工具与执行 | r6 为双 A10。右侧模板引用 `rpz_right_b8_cup`，旧双臂文档记录 14 轴 | 使用右 A10 实测标定和工具变换，核对实际运行域轴序及保持策略。不能只改坐标系名称 |
 | 零偏与去皮 | r6 按会话扣除零偏。r2.4 另有预接触 0.2 s 残差滑窗，最多等待 2 s | 明确下游是否保留本轮相对基线。不得重复扣工具重力或把接触力写回传感器零偏。消费端核对 90 分钟有效期、覆盖与诊断 |
-| 放行证据 | [r6 记录](la77-dual-net-wrench/CHANGELOG.md) 与 [r2.4 记录](rpz/docs/versions/r2.4.md) 各自独立 | 先隔离回放正常、过期、断流和重复发布场景，再验证单臂和双臂。历史模块测试不能代替联合验收 |
+| 放行证据 | [r6 记录](net-wrench/CHANGELOG.md) 与 [r2.4 记录](rpz/docs/versions/r2.4.md) 各自独立 | 先隔离回放正常、过期、断流和重复发布场景，再验证单臂和双臂。历史模块测试不能代替联合验收 |
 
 后续统一在 `codex/la77-rpz` 开发。稳定的联调组合应同时记录净力和贴合的提交号、工具版本、接口配置与验证结果。现场标定、会话零偏和录包保留在现场。

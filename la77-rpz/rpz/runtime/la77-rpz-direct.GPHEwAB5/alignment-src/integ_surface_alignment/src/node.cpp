@@ -1025,6 +1025,10 @@ void SurfaceAlignmentNode::publish_status(const std::string & reason)
   add("angular_velocity_yaw", std::to_string(result.angular_velocity[2]));
   add("cumulative_angle_rad", std::to_string(result.cumulative_angle));
   add("forward_enabled", policy_.forward.enabled ? "true" : "false");
+  add("surface_mode", policy_.forward.top_suction() ? "top_suction" : "horizontal_side");
+  for (std::size_t i = 0; i < 3; ++i) {
+    add(std::string("pressure_axis_reference_") + "xyz"[i], std::to_string(policy_.forward.axis_reference[i]));
+  }
   add("forward_backend", policy_.forward.enabled ? "pressure_damper" : "disabled");
   add("translation_frame", reference_frame_);
   add("delta_forward_m", std::to_string(result.delta_forward_m));

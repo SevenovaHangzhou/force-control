@@ -70,7 +70,10 @@ std::string validate_forward_params(const ForwardParams & params)
   for (std::size_t i = 0; i < params.axis_reference.size(); ++i) {
     dot += (params.axis_reference[i] / axis_norm) * (params.up_reference[i] / up_norm);
   }
-  if (params.estimate_top_stiffness) {
+  if (params.estimate_top_stiffness && !params.top_suction()) {
+    return "top stiffness estimation requires top_suction";
+  }
+  if (params.top_suction()) {
     const auto positive = [](double value) { return std::isfinite(value) && value > 0.0; };
     if (dot > -std::cos(15.0 * std::acos(-1.0) / 180.0) ||
         !positive(params.top_search_speed_mps) || !positive(params.top_candidate_gain_m_per_n_s) ||
