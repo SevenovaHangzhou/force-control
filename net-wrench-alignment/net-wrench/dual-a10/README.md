@@ -4,7 +4,7 @@
 
 [从净力到贴合的源码地图](../../README.md#source-map) · [导纳贴合接口](../../README.md#compatibility)
 
-此目录为原 r6 的维护入口。双腕采集与补偿独立运行。箱面贴合使用 [RPZ](../../alignment/README.md)，不要求启动 [六自由度手推预测](../../../cartesian-admittance/README.md)。
+此目录为原 r6 的维护入口。双腕采集与补偿独立运行。箱面贴合使用 [RPZ](../../alignment-RPZ/README.md)，不要求启动 [六自由度手推预测](../../../cartesian-admittance/README.md)。
 
 在此目录执行 `bash verify-cpu27.sh` 可用合成输入验证净力与手推预测、回放 20,000 对双臂样本。见 [CPU27 复测说明](../../../cartesian-admittance/verification/cpu27.md)。该脚本需要同库的手推预测包，不使用现场档案，不测试 RPZ。现场档案仍用 `verify.py` 单独检查。
 

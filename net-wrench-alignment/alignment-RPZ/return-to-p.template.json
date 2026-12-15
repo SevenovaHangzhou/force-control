@@ -1,0 +1,8 @@
+{
+  "position_tolerance_m": null,
+  "orientation_tolerance_deg": null,
+  "suction_timeout_s": null,
+  "clearance_timeout_s": null,
+  "return_timeout_s": null,
+  "max_points": null
+}
