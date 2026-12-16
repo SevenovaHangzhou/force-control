@@ -11,7 +11,8 @@ from integ_operator_web.cartesian.real_collision import CollisionPolicy
 from integ_operator_web.cartesian.model import Chain
 from integ_operator_web.cartesian.runtime import load_settings
 from admittance_pipeline.servo_shadow import ServoShadow
-from admittance_pipeline.mink_servo import RightMink
+from admittance_pipeline.mink_servo import ArmMink
+from admittance_pipeline.paired_rpz import PairedRPZ
 from admittance_pipeline.pump_notch import PumpNotch
 from admittance_pipeline.net_input import check_profile
 from check_rpz_arm_policy import pressure_axis
@@ -21,9 +22,6 @@ def load_session(folder):
     def read(name):
         return json.loads((folder/name).read_text(encoding='utf-8'))
     xml = (folder/'model.urdf').read_text(encoding='utf-8')
-    params = yaml.safe_load((folder/'right.yaml').read_text(encoding='utf-8'))['/**']['ros__parameters']
-    check_profile('right', params)
-    pressure_axis(params)
     settings = load_settings(folder/'jog.yaml')
     meshes = (folder/'meshes').resolve()
 
@@ -37,14 +35,38 @@ def load_session(folder):
         raise ValueError('MISSING_COLLISION_POLICY')
     model = ArtifactMink(xml, read('parameters.json'), settings=settings, mesh_lookup=mesh_lookup,
                          collision_policy=CollisionPolicy(**settings['collision']))
-    sensor = Chain(xml, params['reference_frame'], params['input_frame'], margin=0.)
     profile = read('session.json')
-    solver = RightMink(model,params,sensor,profile['settings'])
-    return ServoShadow(solver,profile['binding'],profile['p'],profile['start_ns'])
+    def build(side, config):
+        params = yaml.safe_load((folder/(side+'.yaml')).read_text(encoding='utf-8'))['/**']['ros__parameters']
+        check_profile(side, params)
+        pressure_axis(params)
+        sensor = Chain(xml, params['reference_frame'], params['input_frame'], margin=0.)
+        solver = ArmMink(model,params,sensor,config['settings'],side=side)
+        return ServoShadow(solver,config['binding'],profile['p'],profile['start_ns'])
+    side=profile.get('side','right')
+    if side in ('left','right'):
+        return build(side,profile)
+    if side!='both':
+        raise ValueError('BAD_GROUP')
+    return PairedRPZ(build('left',profile['left']), build('right',profile['right']),
+                     task_kind=profile['task_kind'],max_skew_ns=profile['max_skew_ns'])
 
 
 def replay(session, event):
     kind, now = event['event'], event['now_ns']
+    if isinstance(session,PairedRPZ):
+        if kind == 'FRAME':
+            return session.frame(event['snapshots'],event['permits'],now)
+        if kind == 'HOLD_ACK':
+            return session.confirm_hold(event['ack'])
+        result=session.tick(now,feedback_ok=event['feedback_ok'],permit_ok=event['permit_ok'],
+                            cancel=kind=='CANCEL',suction_lost=kind=='SUCTION_LOST')
+        if result or kind=='TICK':
+            return result or session.record('WATCH')
+        side=event['side']
+        if side not in session.arms or any(event.get(k)!=v for k,v in session.arms[side].identity.items()):
+            return session.record('REJECTED',reason='WRONG_SESSION')
+        return session.side_event(side,kind)
     if kind == 'FRAME':
         return session.from_rpz(event['snapshot'],event['permit'],now)
     if kind not in ('TICK','CANCEL','SUCTION_LOST') and not all(
@@ -66,9 +88,13 @@ def replay(session, event):
     raise ValueError('UNKNOWN_EVENT')
 
 
-def synthetic(count):
-    from fixture import rig
-    r = rig()
+def synthetic(count,side='right'):
+    from fixture import arm_fixture, make_model
+    model=make_model()
+    arms={s:arm_fixture(model,s) for s in (('left','right') if side=='both' else (side,))}
+    r=next(iter(arms.values()))
+    session=(PairedRPZ(arms['left'].session,arms['right'].session,task_kind='independent_boxes',
+                       max_skew_ns=25_000_000) if side=='both' else r.session)
     costs = []
     for i in range(count+20):
         shift = i*20_000_000
@@ -78,23 +104,31 @@ def synthetic(count):
             last_output_stamp_ns=stamp,expires_at_ns=stamp+100_000_000,bias_owner='r6',
             forward_velocity_mps=.01*np.cos(i*.1),angular_velocity_roll=.01*np.sin(i*.1),
             angular_velocity_pitch=0.,angular_velocity_yaw=0.)
-        snapshot = dict(r.frame,status=status,joint_stamp_ns=stamp,sample_counter=i+1)
-        permit = dict(r.permit,permit_id=f'offline-{i+1}',sequence=i+1,from_ns=stamp,
-                      until_ns=stamp+110_000_000)
+        snapshots={s:dict(arm.frame,status=dict(status,session=arm.session.identity['source_session_id']),
+                          joint_stamp_ns=stamp,sample_counter=i+1) for s,arm in arms.items()}
+        permits={s:dict(arm.permit,permit_id=f'offline-{s}-{i+1}',sequence=i+1,from_ns=stamp,
+                        until_ns=stamp+110_000_000) for s,arm in arms.items()}
+        frame=dict(event='FRAME',now_ns=r.now+shift)
+        if side=='both':
+            frame.update(snapshots=snapshots,permits=permits)
+        else:
+            frame.update(snapshot=snapshots[side],permit=permits[side])
         start=time.perf_counter_ns()
-        out = replay(r.session,dict(event='FRAME',now_ns=r.now+shift,snapshot=snapshot,permit=permit))
+        out = replay(session,frame)
         elapsed=(time.perf_counter_ns()-start)/1000
         if out['event'] != 'TARGET':
             raise RuntimeError(out)
         if i>=20:
-            costs.append((out['solve_us'],out['check_us'],elapsed))
+            row=out['arms']['right'] if side=='both' else out
+            costs.append((row['solve_us'],row['check_us'],elapsed))
     end = r.now+shift+1
-    status = dict(r.session.identity,feedback_ok=True,permit_ok=True)
-    stop = replay(r.session,dict(event='SEATED',now_ns=end,**status))
-    late = replay(r.session,dict(event='FRAME',now_ns=end+1,snapshot=snapshot,permit=permit))
+    for s,arm in arms.items():
+        status = dict(arm.session.identity,feedback_ok=True,permit_ok=True,side=s)
+        stop = replay(session,dict(event='SEATED',now_ns=end,**status))
+    late = replay(session,dict(frame,now_ns=end+1))
     if stop['event']!='STOP' or late['event']!='STOP_LATCHED':
         raise RuntimeError('STOP_NOT_LATCHED')
-    return dict(shadow_only=True,samples=count,axes=15,active=7,stop=stop['reason'],
+    return dict(shadow_only=True,samples=count,side=side,axes=15,active=7*len(arms),stop=stop['reason'],
                 over_20ms=int(np.sum(np.asarray(costs)[:,2]>20000)),
                 columns=['mink_qp_us','postcheck_us','adapter_total_us'],
                 percentiles=['p50','p95','p99','max'],
@@ -103,6 +137,7 @@ def synthetic(count):
 
 def main():
     parser=ArgumentParser(description=__doc__)
+    parser.add_argument('--side',choices=['left','right','both'],default='right',help='Synthetic arm group')
     group=parser.add_mutually_exclusive_group(required=True)
     group.add_argument('--synthetic',type=int,metavar='COUNT')
     group.add_argument('--session',type=Path,metavar='DIRECTORY')
@@ -111,7 +146,7 @@ def main():
     if args.synthetic is not None:
         if not 1<=args.synthetic<=100000:
             parser.error('COUNT must be in 1..100000')
-        print(json.dumps(synthetic(args.synthetic),allow_nan=False))
+        print(json.dumps(synthetic(args.synthetic,args.side),allow_nan=False))
         return
     if args.pump:
         notch=PumpNotch(**json.loads((args.pump/'filter.json').read_text()))

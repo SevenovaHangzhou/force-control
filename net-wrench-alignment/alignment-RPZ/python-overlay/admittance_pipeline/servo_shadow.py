@@ -81,6 +81,13 @@ class ServoShadow:
 
     def from_rpz(self, snapshot, permit, now):
         """Adapter for the actual alignment/status KeyValue dictionary, not CartesianSuggestion."""
+        prepared = self.prepare_rpz(snapshot, permit, now)
+        if isinstance(prepared, dict):
+            return prepared
+        return self._solve(*prepared, now)
+
+    def prepare_rpz(self, snapshot, permit, now):
+        """Validate one arm without consuming its sequence until the complete group passes."""
         from rpz_stream_math import demand
         if self.stop_event is not None:
             return self.record('STOP_LATCHED')
@@ -92,7 +99,7 @@ class ServoShadow:
             fields = snapshot['status']
             if str(fields['session']) != self.identity['source_session_id']:
                 return self.record('REJECTED', reason='WRONG_SOURCE')
-            if (snapshot.get('arm') != 'right' or tuple(snapshot['joint_names']) != self.solver.names
+            if (snapshot.get('arm') != self.solver.side or tuple(snapshot['joint_names']) != self.solver.names
                     or snapshot.get('valid') is not True):
                 return self.stop('INVALID_CURRENT_FRAME', fault=True)
             if fields['phase'] == 'FAULT' or fields['bias_owner'] != 'r6':
@@ -128,11 +135,17 @@ class ServoShadow:
                 expiry = min(expiry, int(fields['expires_at_ns']))
             frame = dict(snapshot, source_ns=stamp, sequence=seq, linear_mps=linear,
                          omega_cup_rad_s=angular, valid_until_ns=expiry)
-            return self.project(frame, permit, now)
+            return self.prepare(frame, permit, now)
         except (KeyError, ValueError, TypeError, OverflowError, AttributeError):
             return self.stop('INVALID_RPZ_INPUT', fault=True)
 
     def project(self, frame, permit, now, *, elapsed_ns=None):
+        prepared = self.prepare(frame, permit, now)
+        if isinstance(prepared, dict):
+            return prepared
+        return self._solve(*prepared, now, elapsed_ns=elapsed_ns)
+
+    def prepare(self, frame, permit, now):
         if self.stop_event is not None:
             return self.record('STOP_LATCHED')
         if not matches(frame, self.identity):
@@ -147,7 +160,7 @@ class ServoShadow:
             return self.record('REJECTED', reason='REPLAY')
         if stamp > now or now >= expiry:
             return self.record('REJECTED', reason='FUTURE_OR_EXPIRED')
-        if (frame.get('valid') is not True or frame.get('arm')!='right'
+        if (frame.get('valid') is not True or frame.get('arm')!=self.solver.side
                 or tuple(frame.get('joint_names', ())) != self.solver.names):
             return self.stop('INVALID_CURRENT_FRAME', fault=True)
         if (not matches(permit, self.identity) or not positive_ns(permit.get('sequence'))
@@ -160,23 +173,33 @@ class ServoShadow:
         until = min(expiry, stamp+ttl, permit['until_ns']-permit['brake_ns'])
         if now >= until:
             return self.stop('INSUFFICIENT_BRAKING_TIME', fault=True)
+        return frame, permit, until
+
+    @staticmethod
+    def check_velocity(rates, permit):
+        lo = array(permit['lower_rad_s'],7,'permit_lower')
+        hi = array(permit['upper_rad_s'],7,'permit_upper')
+        if np.any(rates < lo) or np.any(rates > hi):
+            raise ValueError('VELOCITY_OUTSIDE_PERMIT')
+
+    def consume(self, frame, until):
+        self.seq, self.stamp, self.until = frame['sequence'], frame['source_ns'], until
+        self.state = 'TRACKING'
+
+    def _solve(self, frame, permit, until, now, *, elapsed_ns=None):
         start = time.monotonic_ns()
         try:
             result = self.solver.solve(frame['positions'], self.p, frame['anchor'],
                                        frame['linear_mps'], frame['omega_cup_rad_s'])
             # Check this candidate against the declared per-frame admissible box.
-            lo = array(permit['lower_rad_s'],7,'permit_lower')
-            hi = array(permit['upper_rad_s'],7,'permit_upper')
-            if np.any(result.velocity_rad_s < lo) or np.any(result.velocity_rad_s > hi):
-                return self.stop('VELOCITY_OUTSIDE_PERMIT', fault=True)
+            self.check_velocity(result.velocity_rad_s, permit)
         except Exception as exc:
             return self.stop(str(exc) or type(exc).__name__, fault=True)
         elapsed = time.monotonic_ns()-start if elapsed_ns is None else elapsed_ns
         if type(elapsed) is not int or elapsed<0 or now+elapsed>=until:
             return self.stop('EXPIRED_AFTER_SOLVE', fault=True)
-        self.seq, self.stamp, self.until = seq, stamp, until
-        self.state = 'TRACKING'
-        return self.record('TARGET', sequence=seq, source_ns=stamp, valid_until_ns=until,
+        self.consume(frame, until)
+        return self.record('TARGET', sequence=self.seq, source_ns=self.stamp, valid_until_ns=until,
                            permit_id=permit['permit_id'], **asdict(result))
 
     def finish(self, ack, trace, held, capacity):

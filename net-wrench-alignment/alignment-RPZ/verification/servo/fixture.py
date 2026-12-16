@@ -4,11 +4,15 @@ import xml.etree.ElementTree as ET
 
 from integ_operator_web.cartesian.real_collision import CollisionPolicy
 from integ_operator_web.cartesian.real_model import ArtifactMink
-from admittance_pipeline.mink_servo import RightMink
+from admittance_pipeline.mink_servo import ArmMink, RightMink
 from admittance_pipeline.servo_shadow import ServoShadow
 
 
-def rig(separation=.4, *, lift=True):
+def rig(separation=.4, *, lift=True, side='right'):
+    return arm_fixture(make_model(separation,lift),side)
+
+
+def make_model(separation=.4,lift=True):
     root = ET.Element('robot', name='servo_fixture')
     ET.SubElement(root,'link',name='world')
     def joint(name,parent,child,kind,axis,offset):
@@ -40,27 +44,33 @@ def rig(separation=.4, *, lift=True):
                 joint_velocity_limits=[1.]*n,joint_acceleration_limits=[2.]*n,position_margins=[.05]*n)
     settings=dict(base_frame='mount',direction_frame='world',
                   arms=dict(left='left_link7',right='right_link7'))
-    model=ArtifactMink(ET.tostring(root,encoding='unicode'),params,settings=settings,
+    return ArtifactMink(ET.tostring(root,encoding='unicode'),params,settings=settings,
         mesh_lookup=lambda _:None,collision_policy=CollisionPolicy(.03,.12,.05))
-    rpz=dict(reference_frame='mount',input_frame='right_link7',command_ttl_ms=100,pose_sync_tolerance_ms=100,
+
+
+def arm_fixture(model,side):
+    names=model.names
+    n=len(names)
+    rpz=dict(reference_frame='mount',input_frame=side+'_link7',command_ttl_ms=100,pose_sync_tolerance_ms=100,
              r_sc_m=[0.,0.,.10],q_c_s_xyzw=[0.,0.,0.,1.],policy=dict(max_angular_speed=.1),
              forward=dict(max_speed_mps=.03,axis_reference=[0.,1.,0.],up_reference=[0.,0.,1.],continuous_search=True))
     limits=dict(prediction_horizon_s=.02,minimum_sigma=1e-6,qp_damping=1e-7,
                 tcp_twist_limit=[.05]*6,joint_velocity_limits=[.8]*7,
                 held_tolerance=[.002]*n,anchor_joint_tolerance=[.01]*7)
-    solver=RightMink(model,rpz,model.chains['right'],limits)
+    solver=(RightMink(model,rpz,model.chains[side],limits) if side=='right'
+            else ArmMink(model,rpz,model.chains[side],limits,side=side))
     positions=dict.fromkeys(names,0.)
-    for side in ('left','right'):
-        positions[side+'_joint4']=.35
-        positions[side+'_joint7']=-.35
-    identity=dict(epoch=1,task_id='pick-1',source_session_id='1',session_id='exec-1',
+    for arm in ('left','right'):
+        positions[arm+'_joint4']=.35
+        positions[arm+'_joint7']=-.35
+    identity=dict(epoch=1,task_id='pick-1',source_session_id='1' if side=='right' else '2',session_id='exec-1',
                   scene_id='scene-1',model_id=solver.model_id,calibration_id='fixture',
                   payload_id='empty',origin_id='P')
     base=1_000_000_000
     session=ServoShadow(solver,dict(identity,joint_names=names),positions,base)
-    frame=dict(identity,arm='right',joint_names=names,sequence=1,source_ns=base,
+    frame=dict(identity,arm=side,joint_names=names,sequence=1,source_ns=base,
                valid_until_ns=base+100_000_000,feedback_ok=True,valid=True,
-               positions=positions,anchor=[positions[j] for j in solver.right.names],
+               positions=positions,anchor=[positions[j] for j in solver.chain.names],
                linear_mps=.01,omega_cup_rad_s=[0.,0.,0.])
     permit=dict(identity,permit_id='offline-1',valid=True,sequence=1,brake_ns=30_000_000,
                 from_ns=base,until_ns=base+110_000_000,lower_rad_s=[-.8]*7,upper_rad_s=[.8]*7)
