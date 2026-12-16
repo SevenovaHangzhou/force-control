@@ -9,7 +9,7 @@ from .contracts import validate
 from .core import array, model_digest, positive
 from .dual_tracking import DualTrackingSource
 from .tracking import TrackingSource
-from .return_path import AcceptedPath, endpoint_errors
+from .return_path import LoadedPath, check_frozen, endpoint_errors
 from .stream_runner import StreamRunner
 from .timing import CycleClock
 
@@ -40,7 +40,6 @@ class DualStreamRunner(StreamRunner):
             return Outcome(error_code="stop_unconfirmed", message="Previous stop was not confirmed")
         outcome = Outcome()
         reason = ""
-        trace = None
         try:
             first = get_pair()
             if not first or set(first) != set(self.sides) or cancel.is_set():
@@ -62,7 +61,9 @@ class DualStreamRunner(StreamRunner):
                 source = DualTrackingSource(model, begin["positions"], self.settings, held_positions=held)
             ns = lambda key: round(self.settings[key] * 1e9)
             if return_session is not None:
-                trace = AcceptedPath(ns("spacing_s"), return_session.limits.max_points)
+                for side in self.sides:
+                    if return_session.context["extraction"][side]["frame"] != model.chains[side].base:
+                        raise ValueError("RETURN_FRAME_MISMATCH")
                 p_positions = dict(begin["positions"])
                 endpoint_errors(model, p_positions, dict(zip(model.names, source.anchor.q)),
                                 self.sides, return_session.limits, self.settings["anchor_joint_tolerance"])
@@ -76,10 +77,7 @@ class DualStreamRunner(StreamRunner):
             self.timing = {"approach": clock}
             while True:
                 snapshot = self.gateway.sample()["rolling"]
-                if trace is None:
-                    stream.acknowledge(snapshot)
-                else:
-                    trace.acknowledge(stream, snapshot)
+                stream.acknowledge(snapshot)
                 if stream.finished:
                     report({"stage": "holding", "rolling_sequence": stream.sequence,
                             "holding_stamp_ns": snapshot["ros_time_ns"]})
@@ -134,9 +132,10 @@ class DualStreamRunner(StreamRunner):
                 report({"stage": "stopping" if finishing else "tracking",
                         "rolling_sequence": stream.sequence, "planning_ms": planning_ms})
                 clock.wait(None if finishing else cancel)
-            if trace is not None and not reason and return_session.can_return():
+            if return_session is not None and not reason and return_session.can_return():
                 self._hold()
-                self._retrace(trace.reverse(source), model, model_id, p_positions, return_session, report)
+                self._return_loaded(source, stream.committed[-1], model, model_id,
+                                    p_positions, return_session, report)
             outcome.error_code = reason
             outcome.message = reason or "Requested dual stream stop completed"
         except Exception as exc:
@@ -172,24 +171,32 @@ class DualStreamRunner(StreamRunner):
             time.sleep(.02)
         raise ValueError("RETURN_HOLD_TIMEOUT")
 
-    def _retrace(self, path, model, model_id, p_positions, session, report):
+    def _return_loaded(self, source, endpoint, model, model_id, p_positions, session, report):
         limits = session.limits
         tolerance = self.settings["anchor_joint_tolerance"]
         gateway = self.gateway
-        if path.end_ns >= limits.return_timeout_s * 1e9:
-            raise ValueError("RETURN_DURATION_EXCEEDS_TIMEOUT")
-        start = dict(zip(model.names, path.anchor.q))
-        gateway.sample()
-        endpoint_errors(model, self._actual(), start, self.sides, limits, tolerance)
-        # Check the complete splice curve before any reverse window is submitted.
-        for i in range(0, len(path.points)-1, 32):
+        start = dict(zip(model.names, endpoint.q))
+
+        def check_hold():
             session.guard()
             gateway.sample()
-            path.validate(path.points[i:i+33])
-        session.await_clearance(path, model_id, model.names, gateway)
+            if not gateway.stopped():
+                raise ValueError("RETURN_HOLD_LOST")
+
+        check_hold()
+        measured = self._actual()
+        endpoint_errors(model, measured, start, self.sides, limits, tolerance)
+        check_frozen(model, self.sides, measured, p_positions, limits)
+        check_frozen(model, self.sides, start, p_positions, limits)
+        session.start_carry(model, model_id, p_positions, measured)
+        path = LoadedPath(source, endpoint, p_positions, model, self.sides, session.context,
+                          limits, round(self.settings["spacing_s"]*1e9), check_hold)
+        check_hold()
+        session.await_clearance(path, gateway)
         session.guard()
         _, begin = gateway.resume()
         endpoint_errors(model, begin["positions"], start, self.sides, limits, tolerance)
+        check_frozen(model, self.sides, begin["positions"], p_positions, limits)
         held = begin["hold_reference"]["positions"]
         if any(held[n] != start[n] for n in model.names):
             raise ValueError("RETURN_ANCHOR_CHANGED")
@@ -225,6 +232,10 @@ class DualStreamRunner(StreamRunner):
         errors = endpoint_errors(model, self._actual(), p_positions, self.sides, limits, tolerance)
         session.guard()
         session.arrived(errors, final["ros_time_ns"])
+        session.wait_for_plan(gateway)
+        actual = self._actual()
+        check_frozen(model, self.sides, actual, p_positions, limits)
+        endpoint_errors(model, actual, p_positions, self.sides, limits, tolerance)
         report({"stage": "holding", "holding_stamp_ns": final["ros_time_ns"],
                 "rolling_sequence": stream.sequence})
 

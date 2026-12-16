@@ -1,6 +1,6 @@
 # 运控与 RPZ 导纳贴合：ROS 2 接口对接说明
 
-**联调版 1.0 · 2026-12-16 · force-control / main / `1aa16e3` · 双 A10 · ROS 2 Humble**
+**联调候选 2.0 · 2026-12-16 · `fixed-p/2` · 双 A10 · ROS 2 Humble**
 
 适用范围：常驻执行器启用 `--return-to-p`，支持左臂、右臂或双臂。本文描述现有代码，不把待接入的运控逻辑写成已完成。本文可单独转发，所有业务话题均给出绝对名称。
 
@@ -8,14 +8,14 @@
 
 ## 1. 运控端需要做什么
 
-**运控把机械臂送到预接触位 P；RPZ 负责从 P 前探、贴合、带箱原路返回 P；运控收到本轮成功交权结果后，再从 P 开始抽离、运输。** P 是本轮起始 TCP 位置和姿态，不是 Home，也不是贴稳点。运控不得重复执行原来的接触点到 P 回撤段（如 `contact_retreat`、`contact_return`）。
+**运控把机械臂送到预接触位 P；RPZ 负责从 P 前探、贴合、带箱经脱离点 R 返回固定 P，运控同时预规划 P 后的轨迹；运控收到本轮成功交权结果后，再从 P 开始抽离、运输。** P 是本轮起始 TCP 位置和姿态，不是 Home，也不是贴稳点。运控不得重复执行原来的接触点到 P 回撤段（如 `contact_retreat`、`contact_return`）。
 
 | 环节 | 运控 / 业务侧 | RPZ 力控侧 |
 |---|---|---|
 | 任务前 | 选臂、匹配侧吸或顶吸配置，建立订阅；将所选臂移到 P，确认静止、空载、无接触并完成写入权协调 | 检查净力来源、实测位姿、服务和执行器；等待就绪消息 |
-| 前探与贴合 | 发一次本轮就绪，监听各臂状态；禁止另一条轨迹同时下发 | 记录 P，检查基线，前探、判首触、调压及 Roll/Pitch 贴合，记录 Rolling 已确认轨迹 |
+| 前探与贴合 | 发一次本轮就绪，监听各臂状态；禁止另一条轨迹同时下发 | 记录 P，检查基线，前探、判首触、调压及 Roll/Pitch 贴合，冻结实测 P，跟踪 Rolling 回执 |
 | 吸附 | 逐侧通知开阀，控制泵阀；提供可靠的吸附成功、失吸事件 | 每侧贴稳或确认吸附后保持；等全部参与侧确认后停稳 |
-| 带箱回程 | 接收反向轨迹，按真实箱体、场景和载荷做校验，回传同一条轨迹的允许或拒绝结果 | 保留执行权，生成并执行反向轨迹，检查 P 点位置、姿态和停稳 |
+| 带箱回程 | 并行预规划搬运并接收 Q→R→P 轨迹，按真实箱体、场景和载荷做校验，回传同一条轨迹的允许或拒绝结果 | 保留执行权，生成并执行分段带载轨迹，检查 P 点位置、姿态和停稳 |
 | 交权 | 只按第 6 节判据接管，继续抽离、运输 | 关闭建议输入和贴合会话，发布任务结果，正常回到 IDLE |
 
 **上机前需双方落实三件事：**
@@ -28,17 +28,19 @@
 
 ## 2. 业务接口速查
 
-运控实现 **6 类发布、3 个订阅**。双臂的开阀通知按两条独立话题创建。回 P 模式即便只用右臂，也使用下表的公共任务话题。
+运控实现 **7 类发布、4 个订阅**。双臂的开阀通知按两条独立话题创建。回 P 模式即便只用右臂，也使用下表的公共任务话题。
 
 **统一编码**：`std_msgs/msg/String`，`data` 放一个 UTF-8 JSON 对象的序列化文本。QoS 为 **RELIABLE、VOLATILE、KEEP_LAST**；表中深度为 RPZ 端配置。先建立订阅并等待发现，尤其是只发送一次的计划和结果。下表的时限是 RPZ 收到消息时检查的消息年龄，不是双方等待响应的超时。
 
 | 方向（从运控看） | 完整 Topic | 深度 | 必填业务字段（另加公共字段） | 触发条件 / 消息年龄 |
 |---|---|---:|---|---|
-| 发布 | `/motion/rpz/precontact_reached` | 10 | `side`、`return_to_p:true`、所选侧的 `left_ready:true` / `right_ready:true` | P 点就绪，< 1 s |
+| 发布 | `/motion/rpz/precontact_reached` | 10 | `side`、`return_to_p:true`、第 3 节任务上下文、所选侧的 `left_ready:true` / `right_ready:true` | P 点就绪，< 1 s |
 | 发布 | `/motion/rpz/left/notify_valve_open` 或 `/motion/rpz/right/notify_valve_open` | 10 | 无；由话题确定侧别 | 该侧贴稳且仍在保持窗，开阀前，< 1 s |
 | 发布 | `/motion/rpz/suction_confirmed` | 10 | `side` 为 `left` 或 `right` | 外部确认该侧吸牢，< 0.5 s，且时间不早于本轮受理 |
 | 发布 | `/motion/rpz/suction_lost` | 10 | `side` 为参与侧之一 | 该侧失吸立即发，< 1 s，整轮中断 |
-| 发布 | `/motion/rpz/return_clearance` | 10 | `path_id`、`accepted` 布尔值 | 校验完成，< 1 s，且时间不早于计划请求 |
+| 订阅 | `/motion/rpz/carry_plan_request` | 1 | 第 5 节 Q 实测、固定 P 和任务上下文 | 仅预规划，禁写 Rolling |
+| 发布 | `/motion/rpz/carry_plan_status` | 10 | 第 5 节关联键、计划状态及期限 | 消息年龄 < 1 s |
+| 发布 | `/motion/rpz/return_clearance` | 10 | 第 5 节关联键、`path_id`、`accepted`、`clear_until_ns` | 校验完成，< 1 s，且时间不早于计划请求 |
 | 发布 | `/motion/rpz/end` | 10 | 无 | 取消当前任务，< 1 s；不是急停或松阀命令 |
 | 订阅 | `/motion/rpz/status` | 10 | 见第 4 节 | 周期状态，标准配置 20 ms；可能跳过短暂状态 |
 | 订阅 | `/motion/rpz/return_plan` | **1** | 见第 5 节 | 原轨迹停稳并通过本地检查后发一次；需回复 |
@@ -55,7 +57,7 @@ def encode(node, task_id, **fields):
     return String(data=json.dumps(payload, allow_nan=False, separators=(",", ":")))
 
 # 收到消息后：data = json.loads(msg.data)
-# 预接触示例：msg = encode(node, task_id, side="right", right_ready=True, return_to_p=True)
+# 预接触字段见第 3 节。
 ```
 
 **公共字段与去重规则**
@@ -84,8 +86,14 @@ sequenceDiagram
         R-->>M: status：该侧 SUCTION_CONFIRMED
     end
     Note over R: 全部参与侧吸附确认，接触处停稳，保留写入权
-    R->>V: return_plan（含 task_id、path_id、关节曲线）
-    V->>R: return_clearance（同 task_id、path_id、accepted）
+    par 固定 P 后的搬运规划
+        R->>M: carry_plan_request（只算，禁止执行）
+        M-->>R: carry_plan_status（READY 或失败）
+    and 带箱退离
+        R->>V: return_plan（Q 到 R 到 P）
+        V->>R: return_clearance（同轮、同曲线、有效期）
+        R->>R: 通过后执行回程并停稳
+    end
     alt 校验通过且回程监测就绪
         R-->>M: status：RETURNING_TO_P → P_HOLDING
         R-->>M: result：RETURNED_TO_P_AND_HOLDING，handoff_ready=true
@@ -97,10 +105,13 @@ sequenceDiagram
 
 以下示例都是 `String.data` **内部**的 JSON。示例时间戳仅说明格式，实际发送需现场取时；示例 ID 不能跨任务复用。
 
-**P 点就绪**。下例用双臂；单右臂改为 `"side":"right"` 且只需 `right_ready:true`，左臂同理。RPZ 在首批运动前记录当前反馈和已保持位置，不需要运控再发 P 坐标。
+**P 点就绪**。下例用双臂；单臂须同时删掉未选侧的 extraction。单右臂改为 `"side":"right"` 且只需 `right_ready:true`，左臂同理。运控按当前场景提供每侧在链基座系表达的脱离向量。示例方向及距离仅供解析，实际必须按箱体支撑和障碍物确定。RPZ 在首批运动前记录当前反馈和已保持位置，不需要运控再发 P 坐标。
 
 ```json
-{"task_id":"pick-042","stamp_ns":1797382800000000000,"side":"both","return_to_p":true,"left_ready":true,"right_ready":true}
+{"task_id":"pick-042","stamp_ns":1797382800000000000,"side":"both","return_to_p":true,"left_ready":true,"right_ready":true,
+ "protocol":"fixed-p/2","scene_id":"scene-7","payload_id":"box-A","destination_id":"drop-2",
+ "extraction":{"left":{"frame":"arm_carriage","delta_m":[0,0,0.03]},
+               "right":{"frame":"arm_carriage","delta_m":[0,0,0.03]}}}
 ```
 
 **逐侧开阀与确认**。以左臂为例，左臂达到 `outcome="SEATED"` 且 `in_hold_window="true"` 后，向 `/motion/rpz/left/notify_valve_open` 发送：
@@ -179,7 +190,13 @@ sequenceDiagram
 
 ## 5. 带箱回程：运控需要校验什么
 
-RPZ 使用本轮 Rolling **已确认、已拼接**的进场曲线，按时间倒序返回，位置倒序、速度反号，包含贴合时的姿态修正。它不是实测噪声的反放，也不是重新规划一条从当前位置直达 P 的直线。回程起点为接触处的停车锚点，末点为本轮 P 锚点。
+详见[固定 P 架构与配置](alignment-RPZ/docs/return-to-p.md)。前探开始时冻结 P，全部参与侧吸附确认且 Q 停稳后，RPZ 先发搬运预规划请求，再独立生成 Q→R→P 并请求带箱校验。预规划结果与带箱校验互不替代。
+
+两个请求与两个响应必须匹配 `protocol="fixed-p/2"`、`task_id`、`p_id`、`scene_id`、`payload_id`、`destination_id`、`model_id`。每条消息有独立的 ROS 纳秒 `stamp_ns`。p_id 每轮随机生成。运控按版本化 ID 解析真实场景、箱体质量和外形、实际吸附变换及目的地，缺项拒绝。同箱双臂刚性约束未实现，禁止直接使用。
+
+**预规划请求** `/motion/rpz/carry_plan_request` 含关联键、`plan_only:true`、`extraction`、`joint_names`、`loaded_sides`、`sessions`、逐侧确认时间 `suction_ns`、按轴序的 `p_position` 和 `q_measured`，以及逐侧 `p_tcp`、`q_tcp`（frame、tip、xyz 米、xyzw）。从静止的固定 P 起算，保留冗余关节分支。Q 用于确认实际抓取关系。两类请求可跨话题乱序到达。
+
+**预规划回执** `/motion/rpz/carry_plan_status` 回传关联键、发送时间、`state`。成功时为 `READY`，须含非空 `plan_id`、`start_checked:true`、未来的 `valid_until_ns`。失败发 `FAILED`，场景或负载变更发 `INVALIDATED` 并通知 end，旧计划作废。仅第一条有效 READY 建立缓存。先到 P 时仅等待 carry_timeout_s。先算完时只缓存，严禁抢写。失效后本轮不得接管，重新评估并重新规划。
 
 ### 5.1 入参：`/motion/rpz/return_plan`
 
@@ -194,19 +211,8 @@ RPZ 使用本轮 Rolling **已确认、已拼接**的进场曲线，按时间倒
 | `spacing_ns` | int64 | 相邻点的均匀间隔，单位 ns；不是绝对执行时间。 |
 | `position`、`velocity` | number[N][M] | N 行轨迹点，列与 joint_names 一一对应。旋转轴用 rad、rad/s；如含直线轴，按相应轴契约使用 m、m/s。无独立加速度数组。 |
 
-下面是 **JSON 结构示例**，使用合成轴名与静止点，仅用于解析器测试，不是待执行轨迹。
+回程请求继承预规划请求的全部上下文，刷新 stamp_ns，新增 request_id、path_id、r_index、spacing_ns、position 和 velocity。r_index 为从零开始的 R 行号。Q 用最后确认的停稳锚点，可能与 q_measured 存在允许的跟踪差。
 
-```json
-{
-  "task_id":"pick-043", "stamp_ns":1797382811000000000,
-  "request_id":"4ba81bd41b6247ff83b8cecf04361273",
-  "path_id":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
-  "model_id":"example-model-digest", "loaded_sides":["right"], "sessions":{"right":8},
-  "joint_names":["j1","j2","j3","j4","j5","j6","j7"], "spacing_ns":20000000,
-  "position":[[0,0,0,0,0,0,0],[0,0,0,0,0,0,0]],
-  "velocity":[[0,0,0,0,0,0,0],[0,0,0,0,0,0,0]]
-}
-```
 
 **校验方建议实现顺序：**
 
@@ -220,12 +226,12 @@ RPZ 使用本轮 Rolling **已确认、已拼接**的进场曲线，按时间倒
 以下为**拒绝示例**，实际 path_id 须原样回填。通过时只在实际校验通过后将 `accepted` 设为 JSON 布尔 `true`。
 
 ```json
-{"task_id":"pick-042","path_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","stamp_ns":1797382803600000000,"accepted":false}
+{"protocol":"fixed-p/2","task_id":"pick-042","p_id":"p42","model_id":"demo","scene_id":"scene-7","payload_id":"box-A","destination_id":"drop-2","path_id":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","stamp_ns":1797382803600000000,"accepted":false}
 ```
 
 接收条件：任务处于 `RETURN_CHECK`、任务号和路径号相符、`stamp_ns ≥ 计划请求时间` 且消息年龄 < 1 s。**第一条匹配回执生效**；`accepted` 缺失、不是布尔 true 或明确为 false，均按拒绝处理。错误任务号或路径号被忽略。无需回传整条轨迹、request_id 或 side。未实现校验服务时，禁止用固定 true 替代。
 
-回执超时预算 `clearance_timeout_s` 同时覆盖校验等待与回程监测切换。通过后，若保持点已变、反馈失效或回程监测未就绪，RPZ 仍会中止。回程期间出现失吸发 `suction_lost`；不能用第二条 clearance 撤销此前许可。
+准许回执另含 `clear_until_ns`，收到时剩余时长须大于 return_timeout_s，直至交权都须有效。校验等待与回程监测各使用一次 clearance_timeout_s。通过后，若保持点已变、反馈失效或回程监测未就绪，RPZ 仍会中止。回程期间出现失吸发 `suction_lost`；不能用第二条 clearance 撤销此前许可。
 
 ## 6. 交权判断与异常处理
 
@@ -239,31 +245,15 @@ RPZ 使用本轮 Rolling **已确认、已拼接**的进场曲线，按时间倒
   "status":"SUCCEEDED","reason":"RETURNED_TO_P_AND_HOLDING",
   "returned_to_p":true,"handoff_ready":true,
   "path_id":"abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
-  "return_points":2,"p_holding_stamp_ns":1797382814980000000,
+  "p_id":"p43","scene_id":"scene-7","carry_plan_id":"carry43","carry_state":"READY",
+  "valid_until_ns":1797382820000000000,"clear_until_ns":1797382820000000000,
+  "return_points":121,"p_holding_stamp_ns":1797382814980000000,
   "return_errors":{"right":{"position_error_m":0.0003,"orientation_error_deg":0.1}},
   "right":{"outcome":"SUCTION_CONFIRMED","reason":null}
 }
 ```
 
-建议运控保存本轮已允许的 path_id，并按以下逻辑处理。消息层成功后，还要走运控自身的当前执行权、负载和控制器状态检查。**成功事件只消费一次**。
-
-```python
-def can_take_over(result, task_id, group, approved_path_id):
-    sides = ("left", "right") if group == "both" else (group,)
-    return (
-        group in ("left", "right", "both")
-        and result.get("task_id") == task_id
-        and result.get("side") == group
-        and bool(approved_path_id)
-        and result.get("path_id") == approved_path_id
-        and result.get("status") == "SUCCEEDED"
-        and result.get("reason") == "RETURNED_TO_P_AND_HOLDING"
-        and result.get("returned_to_p") is True
-        and result.get("handoff_ready") is True
-        and all((result.get(s) or {}).get("outcome") == "SUCTION_CONFIRMED"
-                for s in sides)
-    )
-```
+运控使用 [MotionHandoff.claim](alignment-RPZ/python-overlay/admittance_pipeline/motion_handoff.py)，核对 path_id、p_id、scene_id、carry_plan_id、有效期及逐侧吸附结果。调用方需在接管时重新检查实际负载、场景、P 全轴位置与速度、TCP 和执行权，并确保唯一写入者。每个成功事件仅消费一次。
 
 成功意味着：回程最后一批轨迹已确认，执行器已经检查停稳，实际关节反馈的 FK 与 P 位置及姿态误差合格，建议入口与 RPZ 会话关闭成功。**即使 `returned_to_p=true`，若随后清理失败，也可能 `handoff_ready=false`。** 不得仅看 `SUCCEEDED`、`IDLE`、某一侧结果或某一次控制器 HOLDING。
 
@@ -292,7 +282,7 @@ def can_take_over(result, task_id, group, approved_path_id):
 | `FAILED`：DUAL_TARE_NOT_READY、NO_FRESH_TARGET_PAIR、侧别:SEAT_LOST | 检查 P 点接触、净力资格、时间配对或贴合丢失。不要默认已退回。 |
 | RETURN_INCOMPLETE_GRASP、RETURN_SUCTION_TIMEOUT、侧别:VALVE_HOLD_TIMEOUT、SUCTION_LOST:侧别 | 回 P 模式不自动处理部分持箱；保留真实持箱侧和实际位置，转异常处理。 |
 | RETURN_CLEARANCE_REJECTED、RETURN_CLEARANCE_TIMEOUT、RETURN_MONITOR_TIMEOUT、RETURN_HOLD_LOST | 不执行未获确认的回程。核对路径号、响应时间、监测握手与保持反馈。 |
-| RETURN_PATH_GAP、RETURN_PATH_CAPACITY、RETURN_ANCHOR_CHANGED、RETURN_TRAVEL_LIMIT、RETURN_INPUT_INVALID:侧别 | 轨迹不完整、停点变化、回程超限或反馈失效。保留记录，不能直接直线补回 P。 |
+| RETURN_EXTRACTION_IK、RETURN_EXTRACTION_DEVIATION、RETURN_PATH_CAPACITY、RETURN_ANCHOR_CHANGED、RETURN_TRAVEL_LIMIT、RETURN_INPUT_INVALID:侧别 | 轨迹不完整、停点变化、回程超限或反馈失效。保留记录，不能直接直线补回 P。 |
 | RETURN_TIMEOUT、RETURN_POSE_MISMATCH:侧别、RETURN_JOINT_MISMATCH:侧别、ROLLING_HOLD_TIMEOUT | 位置、姿态或停稳未确认，不交权继续运输。 |
 | 长时间无状态、结果丢失、进程重启、未知原因码 | 不推断成功。按运控故障流程核对实际停稳和持箱；结果为 VOLATILE，当前无历史结果查询或接管 ACK 服务。 |
 
@@ -308,7 +298,7 @@ def can_take_over(result, task_id, group, approved_path_id):
 | 方向 | 侧吸沿水平箱面法向进退，顶吸沿配置的向下法向调压，Roll/Pitch 绕吸盘局部轴调整。不要把业务 Z 当成固定坐标系的 -Z。 |
 | 采集与执行 | 标准配置：净力每腕约 500 Hz，RPZ 约 50 Hz；Rolling 规划周期 30 ms、点间隔 20 ms，控制器回执按本轮序列核对。这些是配置，不是实测保证。 |
 | 主要等待预算 | 预接触基线窗口 0.2 s，最多等待 2 s；执行器等待进入 SEARCHING、获得首对建议分别默认 4 s。阀门通知后 3 s，确认保持服务 0.5 s；标准 Rolling 停稳预算 3 s。 |
-| 回程现场策略 | `position_tolerance_m`、`orientation_tolerance_deg`、`suction_timeout_s`、`clearance_timeout_s`、`return_timeout_s` 为正数；`max_points` 为 ≥2 的整数。模板值为空，须现场填写。吸附等待与逐侧阀门计时属于不同判据，外层超时需覆盖本轮全部阶段。 |
+| 回程现场策略 | `position_tolerance_m`、`orientation_tolerance_deg`、`suction_timeout_s`、`clearance_timeout_s`、`return_timeout_s` 为正数；`extraction_s`、`recovery_s`、`max_extraction_m`、`held_tolerance`、`carry_timeout_s` 均为正，`max_points` 为 ≥7 的整数。模板值为空，须现场填写。吸附等待与逐侧阀门计时属于不同判据，外层超时需覆盖本轮全部阶段。 |
 
 ## 8. 诊断和底层接口（联调查阅）
 
@@ -332,10 +322,10 @@ def can_take_over(result, task_id, group, approved_path_id):
 
 ## 9. 首次联调验收
 
-1. **连通性**：先在隔离环境确认 9 类接口的名称、类型、QoS、时钟和发布者数量。可用 `ros2 topic info -v /motion/rpz/return_plan`、`ros2 topic echo /motion/rpz/status --once` 只读检查；没有 return_plan 发布端时先检查是否启用回 P 模式。
+1. **连通性**：先在隔离环境确认 11 类接口的名称、类型、QoS、时钟和发布者数量。可用 `ros2 topic info -v /motion/rpz/return_plan`、`ros2 topic echo /motion/rpz/status --once` 只读检查；没有 return_plan 发布端时先检查是否启用回 P 模式。
 2. **单臂正常链**：发唯一 task_id，核对基线、前探、逐侧贴稳、开阀登记、吸附确认、校验请求、P 点误差及唯一终态。确认运控接手后不会再退一遍。
 3. **双臂不同时到达**：先贴稳侧先处理，另一侧继续；未全部确认不得回 P。单侧无箱或失吸不能走成功接管分支。
 4. **错误注入**：在隔离域验证旧时间戳、重复任务、错误 side、旧 path_id、校验拒绝与超时、回程中取消、停稳未确认。检查失败时没有成功交权。
 5. **记录**：按 task_id 关联全部业务话题、两侧净力和位姿、alignment 事件、执行桥建议、Rolling 状态、关节反馈、现场泵阀及吸附判据。区分已跑通的离线/隔离测试和仍待现场验证的带箱全链路。
 
-**实现依据（仓库内路径，版本固定在 `1aa16e3`）**：以 `net-wrench-alignment/alignment-RPZ/` 为根，业务消息见 `python-overlay/admittance_pipeline/dual_execution.py`，路径与回执见同目录 `return_path.py`、`return_session.py`、`dual_stream_runner.py`，配置见 `return-to-p.template.json`、`runtime/la77-rpz-direct.GPHEwAB5/*-r2-20.yaml` 及 `active-model/pipeline-r2-20.json.template`。本文件为联调说明，尚无实机带箱端到端验收结论。
+**实现依据（仓库内路径，fixed-p/2）**：以 `net-wrench-alignment/alignment-RPZ/` 为根，业务消息见 `python-overlay/admittance_pipeline/dual_execution.py`，路径与回执见同目录 `motion_handoff.py`、`return_path.py`、`return_session.py`、`dual_stream_runner.py`，配置见 `return-to-p.template.json`、`runtime/la77-rpz-direct.GPHEwAB5/*-r2-20.yaml` 及 `active-model/pipeline-r2-20.json.template`。本文件为联调说明，尚无实机带箱端到端验收结论。

@@ -1,6 +1,28 @@
-# RPZ 原路回 P 与交权
+# 固定 P 点、分段带载回程、运控并行预规划
 
-本版由 RPZ 保存 P、生成回程、保留 Rolling 执行权并核对回 P 结果。运控负责把所选手臂送到 P，提供开阀、吸附状态和带箱路径校验，收到本轮交权成功后从 P 开始抽离与运输。不得再执行原来从接触点返回 P 的那一段。
+**fixed-p/2 · 双 A10 · 2026-12-16 联调候选**　[ROS 2 完整消息表](../../运控与RPZ导纳_ROS2接口对接说明.md) · [Git 差异和验收记录](versions/fixed-p-2.md)
+
+![固定 P 的双路同步架构](fixed-p.png)
+
+## 三个位置如何定义
+
+| 点 | 约束 | 处理 |
+|---|---|---|
+| P 预接触位 | 运控先把机器人送至预接触位并停稳。执行器接管时按模型轴序固定本轮实测位置和参与侧 TCP | 运控从这个 P 的静止状态规划搬运。整个任务只读，不能用 Q 或路径截断点重定义 P |
+| Q 吸牢停稳位 | 全部参与侧有可靠吸附确认，前探结束并有停车回执 | 发送实测 Q 用于确定箱体挂接关系。连续执行的起点取最后确认的 Rolling 锚点，核对实测偏差。保留吸附和失吸监测 |
+| R 脱离点 | 运控根据箱体、支撑、相邻箱和出入方向给出每侧基座系平移量 | 保持 Q 姿态脱离，充分净空后恢复 P 构型。若一段直线无法安全脱离，拒绝本轮，另行规划 |
+
+顶吸通常需要先离开支撑面。侧吸要根据托底和剪切条件确定方向。向量由运控逐任务提供，配置仅限制其长度。不能证明侧吸可承重时不允许抬升。P 必须同时适合空载接近和带箱停留，箱体到 P 仍干涉时须在新任务中重选 P。双臂仅支持独立负载，同箱协同需要闭链约束，当前不得开通。
+
+## 并行关系
+
+1. 在 P 绑定轴序，运行双 A10 净力和 RPZ 贴合。吸牢后结束贴合修正，保留回程监测。吸附状态依赖外部可信信号，开阀和力值不能代替。每轮固定会话零偏。
+2. Q 停稳，发 `carry_plan_request`。运控只计算 P 至目标的带载轨迹，不取得第二个 Rolling 写入权。另一路生成 Q→R→P 的关节曲线，运控用独立校验工作线程回复 `return_clearance`。两项不能互相等待。
+3. Q→R 沿指定直线，逐点用基座系几何雅可比迭代求解。R→P 在关节空间平滑恢复原构型，TCP 可能走曲线。两段共用三次均匀 B 样条，三重端点使 R 和 P 的速度、加速度为零。R 无固定停留时间。运行时按 q/v 三次 Hermite 插值，保留完整轴序。未参与轴保持锚点。
+4. 本地分块调用原轨迹校验与碰撞模型，抽查 Q→R 节点及中点偏差。外部须另外检查真实箱体、工具和其他机构的全曲线扫掠、载荷能力、停止包络、R 净空和 P 可达性。无授权不下发，禁止失败后倒放或直接连线。
+5. P 先到则保持等待，计划先完成则缓存。验收实际 FK、关节、保持轴、控制器停稳、监测和有效期。关闭建议输入及会话，释放本轮租约并发成功结果。运控须重新核验现场、吸附、速度和写入权再启动。首版要求在 P 停稳，禁止二次回撤和过点飞接。
+
+预估从 Q 至可接管用时为 `max(生成与审批时间 + 回程时间, 预规划时间) + 交接时间`。与串行相比理想节省两支耗时的较小值。按同一 task_id 记录 Q 请求、审批、回程首包、计划 READY、P 停稳、result 和运控首包，比较同负载同路线串并行 P50/P95，单列失败与重规划。当前无实机节拍结论。
 
 ## 入口
 
@@ -8,26 +30,48 @@
 
 常驻程序入口为 `runtime/la77-rpz-direct.GPHEwAB5/run-dual-rpz-r2.sh --return-to-p <left|right|both> <现场策略.json>`。选择单臂时仅启动对应贴合节点和桥，另一侧保持。所有回 P 任务统一使用下方无侧别前缀的任务话题。原单臂一次性入口和不带该参数的双臂入口不执行回程。
 
-配置从 [return-to-p.template.json](../return-to-p.template.json) 填写：实测 TCP 位置容差（m）、姿态夹角容差（度）、等待吸附、带箱校验及监测切换、回程执行三项超时（s）、最大轨迹点数（整数，含前探、等待和停车）。容量按本次最大作业时长除以 Rolling 点间隔再加窗口余量核算。均须为正值，未填写时不放行。接续、关节偏差和动力学限值沿用已加载的执行配置。测试夹具参数不可作现场默认值。
+## 策略与参数
 
-## 时序
+从 [策略模板](../return-to-p.template.json) 另存现场策略。所有字段必填，空模板拒绝启动。升降轴按米，其余转动关节按弧度。实机值需在对应型号、吸附方式及载荷下验证。
 
-下列均为 `std_msgs/msg/String` 包装的 JSON，Reliable / Volatile，话题前缀为 `/motion/rpz/`。所有消息携带同一轮唯一的 `task_id` 和当前 ROS 时钟的 `stamp_ns`（整数纳秒）。旧轮次不可复用。普通请求有效期 1 s，吸附确认有效期 0.5 s。
+| 参数 | 作用 |
+|---|---|
+| position_tolerance_m / orientation_tolerance_deg | 实测 P、Q 与目标偏差上限及 Q→R 保姿路径偏差上限 |
+| extraction_s / recovery_s | 两段时长，按 spacing_s 向上取整且各至少 3 个间隔。过短可能触发曲线或关节约束 |
+| max_extraction_m | 脱离向量模长上限。正长度，frame 必须与当前链基座相同 |
+| held_tolerance | 未参与关节与升降实测偏差上限，分别用 rad 和 m，数值同取现场两者较严值 |
+| max_points | 整条回程点数上限，两个区间数之和加 1，至少 7，与单窗缓冲容量独立 |
+| suction_timeout_s / clearance_timeout_s | 全部保持后等吸附的预算，以及审批和监测切换各自的等待预算 |
+| return_timeout_s / carry_timeout_s | 回程执行预算需含首次提前量和末窗保持余量。到 P 后另计等待计划预算。两种许可都须覆盖实际交接 |
 
-1. 运控在 P 停稳，发 `precontact_reached`：`return_to_p:true`、`side:"left"|"right"|"both"`，以及每个参与侧的 `left_ready:true` 或 `right_ready:true`。必须与本次启动配置一致。贴合模式由对应 YAML 指定。
-2. RPZ 核对 r6 和位姿，在首批运动前读取实际关节位置作为 P，校验其与静止指令锚点相符。开始前探并记录控制器确认的轨迹，保留 Roll/Pitch 修正。贴稳侧保持，`status.state=WAIT_SUCTION` 表示等待吸附。开阀回执不能代替吸附确认。
-3. 运控逐侧发 `suction_confirmed`，附 `side:"left"|"right"`。须已检测首触；接受后退出该侧恒压，继续受力监测。双臂须都确认，任一侧无箱或超时则停车并报告失败。不用压力突变代替吸牢判据。
-4. 接触点停稳后，RPZ 检查反向轨迹并发 `return_plan`。包含 `request_id`、`path_id`、`model_id`、`sessions`、`loaded_sides`、`joint_names`、`spacing_ns`、`position`、`velocity`。后两项为按时间递增的 N×轴数数组，每行按 joint_names 排列，单位沿用本轮 Rolling，行间按原三次 Hermite 插值。path_id 绑定随机请求号、会话、轴序、模型、持箱侧及轨迹。
-5. 带箱校验方按本任务实际箱体、工具、障碍和动力学检查这条轨迹，经 `return_clearance` 原样回传 `task_id` 和 `path_id`，附 `stamp_ns`、`accepted` 布尔值。只接受本次发出计划后的新回执。拒绝、超时或缺少该能力时不执行回程。现有腕力及机械臂模型不能代替带箱碰撞校验。
-6. RPZ 激活 `monitor_return`，检查原会话、反馈和停点，在原网关下恢复一段新 Rolling 流，状态为 `RETURNING_TO_P`。轨迹按时间反向，关节位置倒序、速度反号、加速度不反号。原路指已确认的命令曲线，非反放存在采样噪声的实测数据。每个回程窗口仍检查关节与碰撞。回程单独核算轴向行程，力/力矩、姿态、源时效和总任务时限仍生效。
-7. 回到起始点后等待本轮最后窗口及停稳确认，读取实际关节位置，用 FK 比较各侧 P 的位置和旋转误差。关闭修正入口和贴合会话后才发 `result`。成功需同时匹配任务、侧别、`status=SUCCEEDED`、`reason=RETURNED_TO_P_AND_HOLDING`、`returned_to_p=true`、`handoff_ready=true`。结果附 `return_errors`、`return_points`、`path_id`、`p_holding_stamp_ns`。正常回到 IDLE，等待新的 task_id。
+## 运控接入
 
-## 中断与现场边界
+[适配器](../python-overlay/admittance_pipeline/motion_handoff.py) 在运控侧每个 task_id 创建一次。订阅和发送按[完整对接表](../../运控与RPZ导纳_ROS2接口对接说明.md)，回调收到 JSON 字典后按下例接入。提供的线程池并行调用现有规划器和带载校验器。两者须有独立或线程安全的场景快照、超时和取消能力。这里不包含公司的私有规划器、机器人制品、ROS 安装或实际硬件权限。
 
-中断用 `end`。已吸附侧失吸时立即发送 `suction_lost`，附当前侧别；任何一侧触发即打断整轮。取消、超限、确认丢失、时钟/会话错误、回 P 偏差和停稳失败均不发送成功交权。未确认停稳时 BLOCKED，不自动重试、松阀或回位。录制包含回程计划、校验、失吸、业务状态、控制器目标和回执。
+```python
+from admittance_pipeline.motion_handoff import MotionHandoff
 
-当前仅完成软件验证，带箱校验回执提供方及现场吸附确认须另行接入。无真空压力传感器时需明确有效的外部确认来源。未验证真实箱体扫掠范围、实际制动、双臂带箱与交权。首轮验收先做隔离回放，核对路径替换、取消、过期/错任务、失吸及未停稳拒绝，再做现场验证。
+job = MotionHandoff(task_id, ros_now_ns, send_json, plan_loaded,
+                    inspect_loaded_curve, check_start)
+# carry_plan_request 和 return_plan 在两个独立订阅中处理
+def on_carry_request(data):
+    job.submit(data)
 
-代码入口：[回程轨迹](../python-overlay/admittance_pipeline/return_path.py)、[握手与时效](../python-overlay/admittance_pipeline/return_session.py)、[执行器](../python-overlay/admittance_pipeline/dual_stream_runner.py)、[测试](../verification/r2/test_return_to_p.py)。
+def on_return_plan(data):
+    job.submit(data, clearance=True)
 
-离线复验：加载 ROS 2 Humble、现有 admittance_trial_interfaces 和笛卡尔依赖，在本目录用 `PYTHONPATH="$PWD/python-overlay:$PYTHONPATH" python3 -B verification/r2/test_return_to_p.py -v`。该测试用真实 CurrentStream 和三次曲线校验，网关、反馈和带箱回执为合成数据。另用 colcon 构建 integ_surface_alignment 并运行 CTest；原双臂隔离脚本使用 localhost domain 229 的模拟执行器。
+def on_terminal_result(data):
+    trajectory = job.claim(data, check_handover)
+    if trajectory is not None:
+        queue_for_motion_owner(trajectory)
+    job.close()
+```
+
+- send_json 接收话题短名和字典，发布至 /motion/rpz/ 下同名 String。使用同一 ROS 时钟。plan_loaded 返回轨迹和失效时间 ns，check_start 须核对初始关节构型、速度为零、模型及挂接关系。
+- inspect_loaded_curve 返回校验有效截止时间 ns，失败抛异常。clear_until_ns 需覆盖回程预算和交接。返回布尔值无效。失吸单独发 suction_lost，场景变化调用 invalidate 并发 end。临时 STOP_PENDING 不销毁本轮监测。
+- check_handover 仅在吸附持续有效、实测 P 和停稳、现场版本一致及租约切换条件满足时返回 True。claim 单次取出轨迹，不负责创建发布器。常驻发布者仍需运控协调释放或共用唯一仲裁入口。执行前再次核对实际写入权及有效期。
+- 失败时保留泵阀控制和监测，执行受控停止，未确认停止时 BLOCKED。按现场处置流程恢复。没有自动松阀或带箱自动重试。
+
+## 文件索引
+
+[曲线和 IK](../python-overlay/admittance_pipeline/return_path.py) · [状态和消息匹配](../python-overlay/admittance_pipeline/return_session.py) · [Rolling](../python-overlay/admittance_pipeline/dual_stream_runner.py) · [ROS 2 执行器](../python-overlay/admittance_pipeline/dual_execution.py) · [测试](../verification/r2/test_return_to_p.py)

@@ -10,6 +10,7 @@ fi
 extra_topics=()
 if [[ ${1:-} == --dual ]]; then
   extra_topics=(/motion/rpz/precontact_reached /motion/rpz/end /motion/rpz/status
+                /motion/rpz/carry_plan_request /motion/rpz/carry_plan_status
                 /motion/rpz/return_plan /motion/rpz/return_clearance /motion/rpz/suction_lost
                 /motion/rpz/left/notify_valve_open /motion/rpz/right/notify_valve_open
                 /rpz_dual_left_adapter/input_state /rpz_dual_right_adapter/input_state

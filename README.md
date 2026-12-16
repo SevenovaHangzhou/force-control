@@ -2,6 +2,8 @@
 
 三代机力控代码、接口和版本资料集中维护于此。
 
+[固定 P 分段带载回程架构图与代码](net-wrench-alignment/alignment-RPZ/docs/return-to-p.md) · [运控 ROS 2 接口](net-wrench-alignment/运控与RPZ导纳_ROS2接口对接说明.md) · [版本差异与验证](net-wrench-alignment/alignment-RPZ/docs/versions/fixed-p-2.md)
+
 ## 按模块查找
 
 联调和交付请先查 `main` 的集成版本及对应验证记录。查看在研改动时，点击开发分支即可进入对应模块目录。

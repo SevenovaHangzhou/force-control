@@ -4,5 +4,10 @@
   "suction_timeout_s": null,
   "clearance_timeout_s": null,
   "return_timeout_s": null,
-  "max_points": null
+  "max_points": null,
+  "extraction_s": null,
+  "recovery_s": null,
+  "max_extraction_m": null,
+  "held_tolerance": null,
+  "carry_timeout_s": null
 }

@@ -16,7 +16,7 @@ from .contracts import from_message, validate
 from .dual_stream_runner import DualStreamRunner
 from .stream_node import StreamNode
 from .return_session import ReturnSession
-from .return_path import ReturnLimits
+from .return_path import ReturnLimits, request_context
 
 
 SIDES = ("left", "right")
@@ -88,6 +88,8 @@ class DualExecution(StreamNode):
         self.create_subscription(String, "/motion/rpz/end", self.on_end, 10)
         self.create_subscription(String, "/motion/rpz/suction_confirmed", self.on_suction, 10)
         if self.return_limits:
+            self.carry_pub = self.create_publisher(String, "/motion/rpz/carry_plan_request", 1)
+            self.create_subscription(String, "/motion/rpz/carry_plan_status", self.on_carry, 10)
             self.plan_pub = self.create_publisher(String, "/motion/rpz/return_plan", 1)
             self.create_subscription(String, "/motion/rpz/return_clearance", self.on_clearance, 10)
             self.create_subscription(String, "/motion/rpz/suction_lost", self.on_loss, 10)
@@ -112,6 +114,15 @@ class DualExecution(StreamNode):
 
     def send_plan(self, text):
         self.plan_pub.publish(String(data=text))
+
+    def send_carry(self, text):
+        self.carry_pub.publish(String(data=text))
+
+    def on_carry(self, msg):
+        request = self.read_command(msg)
+        with self.lock:
+            if self.return_session:
+                self.return_session.accept_carry(request)
 
     def on_clearance(self, msg):
         request = self.read_command(msg)
@@ -190,6 +201,12 @@ class DualExecution(StreamNode):
                                for client in clients.values())):
                 self.publish_result(key, "REJECTED", "DUAL_EXECUTION_NOT_READY")
                 return
+            if self.return_limits:
+                try:
+                    context = request_context(request, self.sides, self.return_limits)
+                except (ValueError, OverflowError) as exc:
+                    self.publish_result(key, "REJECTED", str(exc))
+                    return
             self.cancel.clear()
             self.end_reason = ""
             self.sessions.clear()
@@ -205,6 +222,8 @@ class DualExecution(StreamNode):
                 slot.release()
                 slot.latest = None
             self.return_session = ReturnSession(self, self.return_limits) if self.return_limits else None
+            if self.return_session:
+                self.return_session.context = context
             self.task, self.active, self.stage = key, self.group, "TARE"
             self.worker = threading.Thread(target=self.run_task, args=(key,), name="dual-rpz")
             self.worker.start()
@@ -275,7 +294,7 @@ class DualExecution(StreamNode):
 
     def receive(self, side, msg):
         with self.lock:
-            returning = self.return_session and self.stage in ("TRACKING", "RETURN_CHECK", "RETURNING_TO_P")
+            returning = self.return_session and self.stage in ("TRACKING", "RETURN_CHECK", "RETURNING_TO_P", "P_HOLDING")
             if self.task is None or (not returning and (
                     self.stage not in ("PAIRING", "TRACKING") or self.cancel.is_set())):
                 return
@@ -495,6 +514,8 @@ class DualExecution(StreamNode):
                 if self.return_session:
                     if self.return_session.abort.is_set() and state == "SUCCEEDED":
                         state, reason = "FAILED", self.end_reason or "RETURN_ABORTED"
+                    if state == "SUCCEEDED" and not self.return_session.still_valid():
+                        state, reason = "FAILED", "CARRY_OR_CLEARANCE_EXPIRED"
                     details.update(self.return_session.result, handoff_ready=state == "SUCCEEDED")
                     self.return_session = None
                 self.publish_result(key, state, reason, **details)
