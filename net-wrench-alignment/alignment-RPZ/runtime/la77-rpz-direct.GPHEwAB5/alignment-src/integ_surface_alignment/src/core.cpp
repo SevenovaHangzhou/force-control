@@ -64,6 +64,9 @@ std::string validate_params(const Params & p)
     return "seat average window requires force-only completion and a valid duration";
   }
   const auto forward_error = validate_forward_params(p.forward);
+  if (!std::isfinite(p.step_budget_dt_s) || p.step_budget_dt_s < 0.0 || p.step_budget_dt_s > p.max_dt_s) {
+    return "step_budget_dt_s must be in [0, max_dt_s]";
+  }
   if (!forward_error.empty()) { return forward_error; }
   if (p.seat_required_windows < 1 || p.seat_required_windows > 10 ||
       !std::isfinite(p.seat_peak_to_peak_n) || p.seat_peak_to_peak_n < 0.0 ||
@@ -573,7 +576,8 @@ Result Core::step(const Input & input)
     fail("NONFINITE_CORRECTION");
     return result_;
   }
-  const double speed_limit = std::min(params_.max_angular_speed, params_.max_step_angle / input.dt);
+  const double budget_dt = std::max(input.dt, params_.step_budget_dt_s);
+  const double speed_limit = std::min(params_.max_angular_speed, params_.max_step_angle / budget_dt);
   if (desired.stableNorm() > speed_limit) {
     desired *= speed_limit / desired.stableNorm();
   }
@@ -618,7 +622,7 @@ Result Core::step(const Input & input)
     }
     const double speed_cap = searching && p.top_suction() ?
       std::min(p.top_search_speed_mps, p.max_speed_mps) : p.max_speed_mps;
-    const double limit = std::min(speed_cap, p.max_step_m / input.dt);
+    const double limit = std::min(speed_cap, p.max_step_m / budget_dt);
     forward_max_change = p.max_acceleration_mps2 * input.dt;
     const double bounded = std::clamp(desired_forward, -limit, limit);
     next_forward_velocity = forward_velocity_ +

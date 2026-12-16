@@ -44,6 +44,7 @@ struct Params
   double contact_loss_timeout_s{0.0};
   double operation_timeout_s{0.0};
   double max_dt_s{0.0};
+  double step_budget_dt_s{0.0};  // Optional reserve for late ticks; zero preserves existing profiles.
   double wrench_lowpass_hz{0.0};
   double max_angular_speed{0.0};
   double max_angular_acceleration{0.0};

@@ -343,6 +343,44 @@ TEST(Rpz, ReturnMonitorSeparatesApproachAndContactTravelButStillChecksForces)
   }
 }
 
+TEST(Rpz, DesignPeriodReservesStepWithoutRelaxingAccelerationOrTimeout)
+{
+  auto p = parameters();
+  auto & f = p.forward;
+  f.continuous_search = true;
+  f.approach_offset_limit_m = .06;
+  f.max_speed_mps = .03;
+  f.max_step_m = .0006;
+  f.max_acceleration_mps2 = .1;
+  f.force_limit_n = p.axial_force_limit = 35.;
+  f.target_force_n = 15.3;
+  f.gain_m_per_n_s = .002;
+  p.contact_force_on = 10.;
+  p.axial_force_min = 13.;
+  p.axial_force_max = 17.;
+  p.wrench_lowpass_hz = 0.;
+  for (double reserve : {0., .025}) {
+    p.step_budget_dt_s = reserve;
+    Trial t(p);
+    for (int i=0; i<17; ++i) {
+      ASSERT_NE(t.tick(0,0,0,.02).phase, sa::Phase::FAULT);
+    }
+    const double before = t.core.result().forward_velocity_mps;
+    const auto result = t.tick(0,0,0,.022);
+    if (reserve == 0.) {
+      EXPECT_EQ(result.reason, "FORWARD_STEP_ACCELERATION_CONFLICT");
+    } else {
+      ASSERT_NE(result.phase, sa::Phase::FAULT);
+      EXPECT_NEAR(before, .024, 1e-10);
+      EXPECT_LE(std::abs(result.delta_forward_m), f.max_step_m);
+      EXPECT_LE(std::abs(result.forward_velocity_mps-before), f.max_acceleration_mps2*.022);
+      EXPECT_EQ(t.tick(0,0,0,p.max_dt_s+.001).phase, sa::Phase::FAULT);
+    }
+  }
+  p.step_budget_dt_s = p.max_dt_s+.001;
+  EXPECT_FALSE(sa::validate_params(p).empty());
+}
+
 TEST(Rpz, ContinuousSearchStopsWithoutBoxAndPreservesWrenchGuard)
 {
   auto p = parameters();

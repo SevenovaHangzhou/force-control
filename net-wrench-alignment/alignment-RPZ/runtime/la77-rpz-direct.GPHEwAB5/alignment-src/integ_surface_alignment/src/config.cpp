@@ -89,6 +89,7 @@ SurfaceAlignmentNode::SurfaceAlignmentNode(const rclcpp::NodeOptions & options)
   declare_parameter<double>("valve.max_forward_m", 0.01);
   declare_parameter<double>("valve.tension_limit_n", 0.0);
   declare_parameter<bool>("forward.enabled", false);
+  declare_parameter<double>("policy.step_budget_dt_s", 0.0);
   declare_parameter<std::string>("surface_mode", "");
   declare_parameter<bool>("forward.stop_on_stable_force", false);
   declare_parameter<bool>("forward.cumulative_from_feedback", false);
@@ -180,6 +181,11 @@ void SurfaceAlignmentNode::read_config()
   period_ = std::chrono::milliseconds(period);
   queue_depth_ = static_cast<std::size_t>(depth);
   policy_.forward = ForwardParams{};
+  policy_.step_budget_dt_s = get_parameter("policy.step_budget_dt_s").as_double();
+  if (policy_.step_budget_dt_s != 0.0 &&
+      policy_.step_budget_dt_s < std::chrono::duration<double>(period_).count()) {
+    throw std::invalid_argument("step budget must cover the update period");
+  }
   const auto mode = get_parameter("surface_mode").as_string();
   if (mode == "horizontal_side") {
     policy_.forward.surface_mode = SurfaceMode::HORIZONTAL_SIDE;
