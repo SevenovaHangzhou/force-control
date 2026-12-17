@@ -58,11 +58,15 @@ def replay(session, event):
         if kind == 'FRAME':
             return session.frame(event['snapshots'],event['permits'],now)
         if kind == 'HOLD_ACK':
-            return session.confirm_hold(event['ack'])
+            return session.confirm_hold(event['ack'], now)
         result=session.tick(now,feedback_ok=event['feedback_ok'],permit_ok=event['permit_ok'],
                             cancel=kind=='CANCEL',suction_lost=kind=='SUCTION_LOST')
         if result or kind=='TICK':
             return result or session.record('WATCH')
+        if kind == 'STOP_ACK':
+            return session.finish(event['ack'],event['trace'],event['held'],event['capacity'])
+        if kind == 'CHECK_Q':
+            return session.fixed_p_candidate()
         side=event['side']
         if side not in session.arms or any(event.get(k)!=v for k,v in session.arms[side].identity.items()):
             return session.record('REJECTED',reason='WRONG_SESSION')

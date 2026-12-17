@@ -143,6 +143,30 @@ class MinkGroup:
             speeds.update(zip(arm.chain.names, arm.speed))
         self.limits = [mink.ConfigurationLimit(self.model.model),
                        mink.VelocityLimit(self.model.model, speeds),self.model.collision.limit]
+        # The collision model bounds each geometry's displacement over a joint
+        # interval. Reuse those bounds only when the axis order matches exactly.
+        collision = self.model.collision
+        self.pair_motion = None
+        if (tuple(getattr(collision, 'names', ())) == tuple(self.model.names)
+                and hasattr(collision,'motion_weights')):
+            weights = np.asarray(collision.motion_weights)
+            pairs = np.asarray(collision.pairs, dtype=int)
+            if (weights.ndim == 2 and weights.shape[1] == len(self.model.names)
+                    and np.isfinite(weights).all() and np.all(weights >= 0)):
+                self.pair_motion = weights[pairs[:,0]] + weights[pairs[:,1]]
+
+    def _check_step(self, config, q, q1, separation):
+        collision = self.model.collision
+        # This predictor is a line. Each joint's maximum excursion from the
+        # measured start is exactly abs(q1-q), even for a held axis.
+        if self.pair_motion is not None and separation is not None and math.isfinite(separation):
+            policy = collision.policy
+            travel = np.max(self.pair_motion @ np.abs(q1-q))
+            if separation > policy.minimum_distance_m + travel + policy.numerical_tolerance_m:
+                return
+        slope = (q1-q)/self.dt
+        curve = CubicHermiteSpline([0.,self.dt], [q,q1], [slope,slope])
+        collision.check_curve(curve, config)
 
     def solve(self, positions, held, targets):
         if set(targets) != set(self.arms):
@@ -153,7 +177,7 @@ class MinkGroup:
         if np.any(abs(q[self.hold]-hold[self.hold]) > self.hold_tol[self.hold]):
             raise ValueError('SERVO_HELD_AXIS_DRIFT')
         config = model.configuration(positions)
-        model.collision.check_configuration(config)
+        separation = model.collision.check_configuration(config)
         prepared = {s:a.prepare(config,q,*targets[s]) for s,a in self.arms.items()}
         start = time.perf_counter_ns()
         velocity = mink.solve_ik(config, [a.task for a in self.arms.values()], dt, solver='daqp',
@@ -170,9 +194,7 @@ class MinkGroup:
         if np.any(q1 < model.bounds[0]) or np.any(q1 > model.bounds[1]):
             raise ValueError('SERVO_POSITION_LIMIT')
         # A one-step predictor only. This is not a certified Servo braking envelope.
-        slope = (q1-q)/dt
-        curve = CubicHermiteSpline([0.,dt], [q,q1], [slope,slope])
-        model.collision.check_curve(curve, config)
+        self._check_step(config,q,q1,separation)
         end = time.perf_counter_ns()
         return {s:Candidate(tuple(a.chain.names),tuple(checks[s][0]),tuple(q[a.index]),tuple(q1[a.index]),
                             tuple(prepared[s][0]),tuple(checks[s][1]),tuple(checks[s][2]),

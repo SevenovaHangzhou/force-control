@@ -32,6 +32,20 @@ def trace(r):
 
 
 class TestMink(TestCase):
+    def test_motion_bound_fast_path_and_curve_fallback(self):
+        for separation in (.4, .1101):
+            r=rig(separation)
+            source=r.solver.model.collision
+            with patch.object(source,'check_curve',wraps=source.check_curve) as check:
+                first=r.session.from_rpz(sample(r,forward_velocity_mps='-.01'),r.permit,r.now)
+                self.assertEqual(first['event'],'TARGET')
+                self.assertEqual(check.called,separation==.1101)
+            reference=rig(separation)
+            reference.solver.single.pair_motion=None
+            full=reference.session.from_rpz(sample(reference,forward_velocity_mps='-.01'),
+                                            reference.permit,reference.now)
+            self.assertEqual(first['velocity_rad_s'],full['velocity_rad_s'])
+
     def test_foreign_stale_and_expired_frames_never_extend_validity(self):
         r=rig()
         self.assertEqual(r.session.from_rpz(sample(r),r.permit,r.now)['event'],'TARGET')

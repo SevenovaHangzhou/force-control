@@ -19,6 +19,61 @@ def matches(data, identity):
     return all(type(data.get(k)) is type(v) and data[k] == v for k, v in identity.items())
 
 
+def verify_stop(ack, trace, held, capacity, *, identity, request_id, group, p, side_holds=None):
+    """Audit a complete 15-axis write trace once; no interpolation of missing samples."""
+    names = tuple(group.model.names)
+    if (not matches(ack,identity) or ack.get('request_id') != request_id
+            or ack.get('command_held') is not True or ack.get('measured_stopped') is not True):
+        raise ValueError('STOP_UNCONFIRMED')
+    if (not matches(trace,identity) or not isinstance(trace.get('trace_id'),str)
+            or not trace['trace_id'] or type(capacity) is not int
+            or trace.get('complete') is not True or trace.get('final') is not True
+            or tuple(trace['joint_names']) != names or not isinstance(trace['samples'], list)
+            or not 2 <= len(trace['samples']) <= capacity):
+        raise ValueError('TRACE_INCOMPLETE')
+    samples = trace['samples']
+    seq = samples[0]['write_sequence']
+    previous_time = -1
+    for i, row in enumerate(samples):
+        t = row['relative_ns']
+        if (not positive_ns(row['write_sequence']) or row['write_sequence'] != seq+i
+                or row.get('written') is not True or type(t) is not int
+                or (i == 0 and t != 0) or t <= previous_time):
+            raise ValueError('TRACE_GAP')
+        previous_time = t
+    q = np.asarray([r['q'] for r in samples], dtype=float)
+    v = np.asarray([r['v'] for r in samples], dtype=float)
+    if (q.shape != (len(samples),15) or v.shape != q.shape
+            or not np.isfinite(q).all() or not np.isfinite(v).all()):
+        raise ValueError('TRACE_INVALID_VECTOR')
+    bounds = group.model.bounds
+    if np.any(q < bounds[0]) or np.any(q > bounds[1]) or np.any(abs(v) > bounds[2]):
+        raise ValueError('TRACE_LIMIT')
+    if np.any(v[0]) or not np.array_equal(q[0], [p[n] for n in names]):
+        raise ValueError('TRACE_P_MISMATCH')
+    if np.any(v[:,group.hold]) or np.any(q[:,group.hold] != q[0,group.hold]):
+        raise ValueError('TRACE_HOLD_CHANGED')
+    tolerances = group.hold_tol.copy()
+    for side, solver in group.arms.items():
+        indices = solver.index
+        if side_holds and side in side_holds:
+            first, anchor = side_holds[side]
+            if (not positive_ns(first) or not seq <= first < seq+len(samples)
+                    or np.any(v[first-seq:,indices]) or np.any(q[first-seq:,indices] != anchor)):
+                raise ValueError('TRACE_SIDE_HOLD_CHANGED:'+side)
+            tolerances[indices] = np.minimum(tolerances[indices],solver.anchor_tol)
+        else:
+            tolerances[indices] = solver.anchor_tol
+    if (np.any(v[-1]) or not positive_ns(ack.get('last_write_sequence'))
+            or ack['last_write_sequence'] != seq+len(samples)-1 or ack.get('trace_id')!=trace['trace_id']
+            or not np.array_equal(q[-1], [held[n] for n in names])):
+        raise ValueError('TRACE_Q_MISMATCH')
+    measured = array(ack['measured_q'],15,'measured_q')
+    if np.any(abs(measured-q[-1])>tolerances):
+        raise ValueError('TRACE_FEEDBACK_MISMATCH')
+    return dict(zip(names,q[-1].tolist())), dict(zip(names,measured.tolist()))
+
+
 class ServoShadow:
     """One instance per session; events are records, never execution permission."""
     def __init__(self, solver, binding, p, now):
@@ -206,45 +261,13 @@ class ServoShadow:
         """Check the successful-write witness before considering a fixed-p/2 request."""
         if self.state != 'STOPPING' or not self.stop_event or not matches(ack,self.identity):
             raise ValueError('STOP_SESSION_MISMATCH')
-        if (ack.get('request_id') != self.stop_event['request_id']
-                or ack.get('command_held') is not True or ack.get('measured_stopped') is not True):
-            raise ValueError('STOP_UNCONFIRMED')
         try:
-            if (not matches(trace,self.identity) or not isinstance(trace.get('trace_id'),str)
-                    or not trace['trace_id'] or type(capacity) is not int
-                    or trace.get('complete') is not True or trace.get('final') is not True
-                    or tuple(trace['joint_names']) != self.solver.names
-                    or not 2 <= len(trace['samples']) <= capacity):
-                raise ValueError('TRACE_INCOMPLETE')
-            previous = None
-            for i, row in enumerate(trace['samples']):
-                seq, t = row['write_sequence'], row['relative_ns']
-                if (not positive_ns(seq) or type(t) is not int or row.get('written') is not True
-                        or (previous is None and t != 0)
-                        or (previous and (seq != previous[0]+1 or t<=previous[1]))):
-                    raise ValueError('TRACE_GAP')
-                q, v = array(row['q'],15,'trace_q'), array(row['v'],15,'trace_v')
-                bounds = self.solver.model.bounds
-                if np.any(q < bounds[0]) or np.any(q > bounds[1]) or np.any(abs(v) > bounds[2]):
-                    raise ValueError('TRACE_LIMIT')
-                if np.any(v[self.solver.hold]) or any(q[j]!=self.p[self.solver.names[j]] for j in self.solver.hold):
-                    raise ValueError('TRACE_HOLD_CHANGED')
-                if i==0 and (np.any(v) or list(q)!=list(self.p.values())):
-                    raise ValueError('TRACE_P_MISMATCH')
-                previous = (seq, t)
-            if (np.any(v) or ack.get('last_write_sequence') != seq or ack.get('trace_id')!=trace['trace_id']
-                    or list(q)!=[held[n] for n in self.solver.names]):
-                raise ValueError('TRACE_Q_MISMATCH')
-            measured = array(ack['measured_q'],15,'measured_q')
-            if (np.any(abs(measured[self.solver.index]-q[self.solver.index])>self.solver.anchor_tol)
-                    or np.any(abs(measured[self.solver.hold]-q[self.solver.hold])
-                              > self.solver.hold_tol[self.solver.hold])):
-                raise ValueError('TRACE_FEEDBACK_MISMATCH')
-        except (KeyError, ValueError, TypeError, IndexError):
+            self.terminal, self.measured_q = verify_stop(
+                ack, trace, held, capacity, identity=self.identity,
+                request_id=self.stop_event['request_id'], group=self.solver.single, p=self.p)
+        except (KeyError, ValueError, TypeError, IndexError, OverflowError, AttributeError):
             self.state = 'FAULT'
             raise
-        self.terminal = {n:held[n] for n in self.solver.names}
-        self.measured_q = dict(zip(self.solver.names, measured))
         self.state = 'HOLD'
 
     def fixed_p_candidate(self):

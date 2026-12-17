@@ -32,7 +32,16 @@ python3 -B verification/servo/replay.py --pump /path/to/pump-replay
 
 - FRAME 使用 snapshots 和 permits，均为含 left、right 的字典，单侧格式同下。两侧源时间差不超过配置阈值，取较新快照检查两个锚点。同一时间戳下两份全轴反馈必须一致。联合目标按运行模型轴序排除升降，不按字典顺序拼接；输出记录两侧源计数、时间、许可及整组最早有效期。
 - 分臂事件含 side 和该侧身份。先完成侧产生 SIDE_HOLD；回放 HOLD_ACK 需 ack 含同侧身份、arm、request_id、command_held、measured_stopped 和七轴 q、measured_q。只有保持核对通过后该侧才被冻结。保持侧持续提供新反馈、保持窗或吸附状态及许可；重复样本不得续期。两侧均完成时输出整组 STOP，异常联停。
-- 当前双臂影子止于整组 STOP，尚未导入双臂真实停车轨迹。单臂 STOP_ACK 与 CHECK_Q 见下。双臂运行中的带载回程仍按现有 fixed-p/2 基线，未连接新 Servo。
+- 双臂影子支持整组 STOP 之后的 STOP_ACK 和 CHECK_Q。双臂运行中的带载回程仍按现有 fixed-p/2 基线，未连接新 Servo。
+
+<a id="paired-stop"></a>
+
+### 双臂分箱停车核验
+
+1. 先停侧的 HOLD_ACK 增加 `first_held_write_sequence`，指进入保持的第一拍实际写入序号。旧样例缺此值只允许做跟踪回放，不能通过整组轨迹核验。最后一帧的时效限制仍适用，过期回执不得恢复运动。
+2. 正常整组 STOP 返回 `request_id` 和 `arm_bindings`。STOP_ACK 与单臂一样包含 ack、trace、held、capacity、now_ns、feedback_ok、permit_ok。ack 和 trace 都需携带相同的任务、epoch、执行会话、模型、场景、origin_id，并原样关联 arm_bindings（left、right 各自包含 source_session_id、calibration_id、payload_id）。使用同一份 15 轴记录。示例见 [test_paired.py](test_paired.py) 的 stopped_pair。
+3. 升降全程保持，先停侧从指定序号起指令不得再改变。核对实际写入连续性、轴序、P、Q、静止指令与实测 Q；不完整或错误轨迹锁存故障。过期会话及重复回执不能覆盖已确认结果。两臂可以先后确认吸附；发生失吸、取消或反馈失效后禁止继续核对回程。
+4. HOLD 且两侧都确认吸附后才允许 CHECK_Q 输出 Q_VERIFIED，含 p、q、q_measured 和 `handoff_ready=false`。这里只验证影子数据，不发起实际带箱回撤，不代替全路径、制动与现场验收。
 
 ### 单臂输入和公共字段
 
@@ -44,6 +53,20 @@ python3 -B verification/servo/replay.py --pump /path/to/pump-replay
 - 泵回放目录：filter.json 给出 rate_hz、band_hz、quality、window、hop、min_peak_fraction、max_jitter_s；wrench.jsonl 每行含 stamp_ns、wrench[6]、pump_on 和 contact。仅对有明确泵状态的空载段学习，接触期间冻结主频；断流或未知泵状态旁路。[滤波器](../../python-overlay/admittance_pipeline/pump_notch.py) 的 raw 和 control 分开输出，不改变线上净力或保护。
 
 ## 验证与限制
+
+2026-12-17 对照：以 0112d56 为基线，同一台机器、相同单线程数值库和 15 轴合成模型，每组预热 20 帧后计时 1,000 帧。下表为适配器毫秒数，输出关节速度、关节目标、TCP 与吸盘速度按原序逐帧计算 SHA-256，三组新旧摘要分别一致。26 项影子测试、13 项 fixed-p/2 回归通过。
+
+| 组别 | 原 P50 → 优化后 | 原 P99 → 优化后 |
+|---|---:|---:|
+| 左 | 1.541 → 0.854 | 2.238 → 1.099 |
+| 右 | 1.483 → 0.830 | 2.178 → 1.073 |
+| 双臂分箱 | 1.773 → 0.953 | 2.763 → 1.314 |
+
+表中列最终版复测。首次优化后左、右、双臂 P99 分别为 1.228、1.138、1.135 ms。两次复测均未出现超过 20 ms 的帧；数值受本机调度影响，不能作为现场最坏耗时。
+
+优化只用于影子预测的单步关节直线段。用起点最小距离下界减去所有参与碰撞对中两物体位移上界之和的最大值；仍大于规定间距和数值容差时，整段可直接通过。其他情况继续执行原曲线检查。Mink 碰撞约束和起点检查不变。此项不用于真实制动包络或带箱回程，未在 CPU27 上测量。
+
+### 2026-12-16 旧基线
 
 更新后 21 项测试通过。每组预热 20 帧后采 1,000 帧，以 15 轴合成模型回放，包含状态解析、许可核对、Mink 与碰撞复核。下表为本机整段适配耗时，非 CPU27 现场数据。
 

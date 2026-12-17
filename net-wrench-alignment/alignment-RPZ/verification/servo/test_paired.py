@@ -7,11 +7,15 @@ import numpy as np
 
 from admittance_pipeline.paired_rpz import PairedRPZ
 from fixture import arm_fixture, make_model
+from replay import replay
 from test_servo import sample
 
 
 class TestPaired(TestCase):
     def setUp(self):
+        self.make_pair()
+
+    def make_pair(self):
         model = make_model()
         self.arms = {s:arm_fixture(model,s) for s in ('left','right')}
         self.pair = self.build('independent_boxes')
@@ -126,6 +130,90 @@ class TestPaired(TestCase):
         frames['right']['epoch']=4
         event=self.pair.frame(frames,permits,target['valid_until_ns'])
         self.assertEqual((event['event'],event['reason']),('STOP','PAIR_EXPIRED'))
+
+    def stopped_pair(self):
+        self.assertEqual(self.pair.frame(*self.inputs(),self.now)['event'],'TARGET')
+        req=self.pair.side_event('left','SEATED')
+        left=self.arms['left']
+        ack=dict(left.session.identity,arm='left',request_id=req['request_id'],command_held=True,
+                 measured_stopped=True,q=left.frame['anchor'],measured_q=left.frame['anchor'],
+                 first_held_write_sequence=12)
+        self.assertEqual(self.pair.confirm_hold(ack,self.now+1)['event'],'SIDE_HELD')
+        stop=self.pair.side_event('right','SUCTION_CONFIRMED')
+        self.assertEqual(stop['event'],'STOP')
+        p=left.session.p
+        samples=[dict(q=list(p.values()),v=[0.]*15,relative_ns=i*1_000_000,
+                      written=True,write_sequence=11+i) for i in range(4)]
+        # Only the right side continues after the left hold.
+        j=self.arms['right'].solver.index[0]
+        samples[2]['q'][j]+=1e-7
+        samples[3]['q'][j]+=2e-7
+        bind=dict(self.pair.key,trace_id='t',arm_bindings=stop['arm_bindings'])
+        trace=dict(bind,joint_names=list(p),samples=samples,complete=True,final=True)
+        ack=dict(bind,request_id=stop['request_id'],command_held=True,measured_stopped=True,
+                 last_write_sequence=14,measured_q=samples[-1]['q'].copy())
+        return dict(event='STOP_ACK',now_ns=self.now+100_000_000,feedback_ok=True,permit_ok=True,
+                    ack=ack,trace=trace,held=dict(zip(p,samples[-1]['q'])),capacity=4)
+
+    def test_both_must_attach_before_q_and_loss_invalidates_it(self):
+        event=self.stopped_pair()
+        self.assertEqual(replay(self.pair,event)['event'],'HOLD')
+        tick=dict(now_ns=event['now_ns']+1,feedback_ok=True,permit_ok=True)
+        check=dict(tick,event='CHECK_Q')
+        self.assertEqual(replay(self.pair,check)['event'],'REJECTED')
+        suction=dict(tick,**self.arms['left'].session.identity,side='left',event='SUCTION_CONFIRMED')
+        replay(self.pair,suction)
+        out=replay(self.pair,check)
+        self.assertEqual(out['event'],'Q_VERIFIED')
+        self.assertEqual(out['q'],event['held'])
+        self.assertNotEqual(out['p'],out['q'])
+        self.assertFalse(out['handoff_ready'])
+        replay(self.pair,dict(tick,event='SUCTION_LOST'))
+        self.assertEqual(self.pair.state,'FAULT')
+        self.assertNotEqual(replay(self.pair,check)['event'],'Q_VERIFIED')
+
+    def test_incomplete_or_mismatched_trace_never_reaches_q(self):
+        for case in ('gap','drift','side','feedback','limit','missing_hold_index'):
+            with self.subTest(case=case):
+                self.make_pair()
+                event=self.stopped_pair()
+                trace=event['trace']
+                j=self.arms['left'].solver.index[0]
+                if case=='gap':
+                    trace['samples'].pop(1)
+                elif case=='drift':
+                    trace['samples'][2]['q'][j]+=.001
+                elif case=='side':
+                    trace['arm_bindings']={'right':self.pair.sources['right']}
+                elif case=='feedback':
+                    event['ack']['measured_q'][j]+=.5
+                elif case=='limit':
+                    trace['samples'][2]['v'][0]=100.
+                else:
+                    self.pair.side_holds['left']=(None,self.pair.side_holds['left'][1])
+                self.assertEqual(replay(self.pair,event)['event'],'STOP_LATCHED')
+                self.assertEqual(self.pair.state,'FAULT')
+                self.assertEqual(self.pair.fixed_p_candidate()['event'],'REJECTED')
+
+    def test_wrong_epoch_and_repeated_stop_ack_do_not_change_hold(self):
+        event = self.stopped_pair()
+        old = dict(event,ack=dict(event['ack'],epoch=99))
+        self.assertEqual(replay(self.pair,old)['event'],'REJECTED')
+        self.assertEqual(self.pair.state,'STOPPING')
+        self.assertEqual(replay(self.pair,event)['event'],'HOLD')
+        self.assertEqual(replay(self.pair,event)['event'],'REJECTED')
+        self.assertEqual(self.pair.state,'HOLD')
+        loss=dict(event='TICK',now_ns=event['now_ns']+1,feedback_ok=False,permit_ok=True)
+        self.assertEqual(replay(self.pair,loss)['reason'],'FEEDBACK_INVALID')
+        self.assertEqual(self.pair.state,'FAULT')
+
+    def test_newer_side_cannot_extend_hold_request_deadline(self):
+        target=self.pair.frame(*self.inputs(),self.now)
+        req=self.pair.side_event('right','SEATED')
+        self.assertEqual(req['event'],'SIDE_HOLD')
+        result=self.pair.confirm_hold({},target['valid_until_ns'])
+        self.assertEqual(result['reason'],'PAIR_EXPIRED')
+        self.assertTrue(self.pair.stopped)
 
 
 if __name__=='__main__':
