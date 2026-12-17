@@ -1,5 +1,7 @@
 # RPZ 导纳贴合
 
+[右臂 RPZ 与 M2 本地联调](verification/servo/M2联调记录.md)记录合成箱面接触、Servo 到 Rolling 回程交接和三组压力曲线。压力达标和姿态对齐分别评价。
+
 [RPZ 单臂与双臂分箱影子验证](verification/servo/README.md)：使用 15 轴模型从 RPZ 速度联合求解 7 或 14 轴候选，不发布运动命令。现有 Rolling 与 fixed-p/2 继续用于执行。
 
 [C++ 共进程候选](../native/README.md)将 r6、RPZ 和建议桥放进同一个执行器，显式使用 `--native` 选择。默认仍为原分进程路径。
