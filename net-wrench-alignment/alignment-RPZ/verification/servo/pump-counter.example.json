@@ -1,0 +1,14 @@
+{
+  "rate_hz": 500,
+  "band_hz": [
+    20,
+    100
+  ],
+  "quality": 8,
+  "window": 250,
+  "hop": 50,
+  "min_peak_fraction": 0.35,
+  "max_jitter_s": 0.0001,
+  "counter_step": 2,
+  "max_phase_span_s": 0.0011
+}

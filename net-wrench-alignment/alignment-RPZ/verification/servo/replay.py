@@ -5,20 +5,21 @@ from pathlib import Path
 import time
 
 import numpy as np
-import yaml
-from integ_operator_web.cartesian.real_model import ArtifactMink
-from integ_operator_web.cartesian.real_collision import CollisionPolicy
-from integ_operator_web.cartesian.model import Chain
-from integ_operator_web.cartesian.runtime import load_settings
-from admittance_pipeline.servo_shadow import ServoShadow
-from admittance_pipeline.mink_servo import ArmMink
-from admittance_pipeline.paired_rpz import PairedRPZ
 from admittance_pipeline.pump_notch import PumpNotch
-from admittance_pipeline.net_input import check_profile
-from check_rpz_arm_policy import pressure_axis
 
 
 def load_session(folder):
+    import yaml
+    from integ_operator_web.cartesian.real_model import ArtifactMink
+    from integ_operator_web.cartesian.real_collision import CollisionPolicy
+    from integ_operator_web.cartesian.model import Chain
+    from integ_operator_web.cartesian.runtime import load_settings
+    from admittance_pipeline.servo_shadow import ServoShadow
+    from admittance_pipeline.mink_servo import ArmMink
+    from admittance_pipeline.paired_rpz import PairedRPZ
+    from admittance_pipeline.net_input import check_profile
+    from check_rpz_arm_policy import pressure_axis
+
     def read(name):
         return json.loads((folder/name).read_text(encoding='utf-8'))
     xml = (folder/'model.urdf').read_text(encoding='utf-8')
@@ -53,6 +54,7 @@ def load_session(folder):
 
 
 def replay(session, event):
+    from admittance_pipeline.paired_rpz import PairedRPZ
     kind, now = event['event'], event['now_ns']
     if isinstance(session,PairedRPZ):
         if kind == 'FRAME':
@@ -93,6 +95,7 @@ def replay(session, event):
 
 
 def synthetic(count,side='right'):
+    from admittance_pipeline.paired_rpz import PairedRPZ
     from fixture import arm_fixture, make_model
     model=make_model()
     arms={s:arm_fixture(model,s) for s in (('left','right') if side=='both' else (side,))}
@@ -158,7 +161,8 @@ def main():
             for line in stream:
                 row=json.loads(line)
                 signal=notch.sample(**row)
-                print(json.dumps(dict(stamp_ns=row['stamp_ns'],raw=signal.raw,control=signal.control,
+                print(json.dumps(dict(stamp_ns=row['stamp_ns'],sample_counter=row.get('sample_counter'),
+                                      reset_reason=signal.reset_reason,raw=signal.raw,control=signal.control,
                                       frequency_hz=signal.frequency_hz,shadow_only=True),allow_nan=False))
         return
     session=load_session(args.session)
