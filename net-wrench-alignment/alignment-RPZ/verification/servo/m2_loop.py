@@ -138,7 +138,7 @@ class Controller:
                 return
         raise RuntimeError(("NO_STOP", self.mode, self.held, self.settled, self.reason))
 
-    def trace(self, session):
+    def trace(self, session, pair=None):
         self.request("trace")
         header = self.proc.stdout.readline().split()
         trace_id, stop_id, count = map(int, header[:3])
@@ -170,11 +170,18 @@ class Controller:
             session.identity,
             trace_id=str(trace_id),
             last_write_sequence=count,
-            request_id=session.stop_event["request_id"],
+            request_id=pair.stop_id if pair else session.stop_event["request_id"],
             command_held=bool(self.held),
             measured_stopped=bool(self.settled),
             measured_q=[actual[n] for n in session.p],
         )
+        if pair is not None:
+            for obj in (ack,record):
+                obj.update(pair.key,arm_bindings=pair.bindings())
+            ack["request_id"]=pair.stop_id
+            result=pair.finish(ack,record,dict(zip(NAMES,self.command)),12000)
+            require(result["event"]=="HOLD",result)
+            return pair.fixed_p_candidate()
         session.finish(ack, record, dict(zip(NAMES, self.command)), 12000)
         return session.fixed_p_candidate()
 
@@ -238,10 +245,10 @@ def rpz_status(c, plant, step, stamp, *, allow_fault=False):
     pose = plant.pose()
     quat = Rotation.from_matrix(pose[:3, :3]).as_quat()
     if not step:
-        c.request("start", *quat, *pose[:3, 3])
+        c.request("left start" if plant.side=="left" else "start", *quat, *pose[:3, 3])
         require(c.proc.stdout.readline().strip() == "1", "RPZ_START")
     wrench = plant.wrench()
-    c.request("force", *quat, *pose[:3, 3], *wrench)
+    c.request("left force" if plant.side=="left" else "force", *quat, *pose[:3, 3], *wrench)
     phase, why, emit, v, x, y, z, mean = c.proc.stdout.readline().split()
     if not allow_fault:
         require(phase != "FAULT", ("RPZ_FAULT", why, step, wrench))

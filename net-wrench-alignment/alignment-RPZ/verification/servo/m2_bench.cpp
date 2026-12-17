@@ -3,6 +3,8 @@
 #include "integ_surface_alignment/core.hpp"
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
@@ -79,6 +81,9 @@ struct Bench {
     l.tracking_error.fill(.04); l.settled_velocity.fill(.0001);
     l.min_period_ns=ms/2; l.max_period_ns=2*ms; l.max_feedback_gap_ns=2*ms;
     l.max_source_age_ns=200*ms; l.max_feedback_age_ns=10*ms; l.settle_ns=4*ms;
+#ifdef DUAL
+    l.max_pair_skew_ns=2*ms;
+#endif
     l.watchdog_ns=100*ms;
     cfg.trace_capacity=12000; cfg.settle_timeout_ns=500*ms;
     cfg.rolling={ms,2*ms,4*ms,200*ms,2*ms,l.stop};
@@ -117,6 +122,33 @@ struct Bench {
     read_vector(x.target.measured_anchor);
     state(int(controller.servo(x,frames.data(),frames.size(),now)));
   }
+#ifdef DUAL
+  sv::Side side=sv::Side::None;
+  void pair(){
+    Time seq,expiry;
+    std::cin>>seq>>expiry;
+    sv::ServoInput x;
+    x.key=key; x.retain_task=true;
+    auto &p=x.permission;
+    p={key.owner,key.epoch,key.epoch,5,6,7,8,9,15000*ms,{},{}};
+    p.lower.fill(-.98); p.upper.fill(.98);
+    p.group=sv::Group::IndependentBoxes;
+    p.hold_timeout_ns=cfg.settle_timeout_ns;
+    auto &t=x.target;
+    t={key.owner,key.epoch,key.epoch,9,seq,seq,now,expiry,frames.back().frame,
+       {},frames.back().position,5,6,7,8};
+    if(side!=sv::Side::None) t.hold_id=42;
+    for(Time i=0;i<2;++i){
+      p.bindings[i]={1+i,20+i,30+i,p.valid_until_ns};
+      auto &f=t.sources[i];
+      f={1+i,20+i,30+i,seq,now,expiry,
+         side==(i?sv::Side::Left:sv::Side::Right)?sv::Stage::Holding:sv::Stage::Tracking};
+      std::cin>>f.sequence>>f.stamp_ns;
+    }
+    for(int i=0;i<14;++i) std::cin>>x.names[i]>>t.velocity[i];
+    state(int(controller.servo(x,frames.data(),frames.size(),now)));
+  }
+#endif
   void trace(){
     sv::ExecutedTrace tr;
     const auto s=controller.state();
@@ -158,16 +190,71 @@ struct Bench {
 
 int main(int argc,char **argv){
   try {
+#ifdef DUAL
+    if(argc<3 || argc>5) return 2;
+    const std::string period=argc==5 ? argv[4] : "20";
+    if(period!="20" && period!="10" && period!="5") return 2;
+    const double step=std::stoi(period)*.001;
+    const std::string policy=argc>=4 ? argv[3] : "pressure";
+    if(policy!="pressure" && policy!="joint" && policy!="response") return 2;
+#else
     if(argc!=3) return 2;
+    const double step=.02;
+#endif
     std::cout<<std::setprecision(17);
     Bench b;
     auto params=profile(argv[1],std::string(argv[2])=="top");
-    rp::Core core(params);
-    rp::Input in{};
-    in.session_tared=true;
+#ifdef DUAL
+    if(policy!="pressure"){
+      params.forward.stop_on_stable_force=false;
+      params.seat_average_window_s=0;
+      params.seat_required_windows=1;
+      params.seat_hold_min_n.reset(); params.seat_hold_max_n.reset();
+      params.moment_deadband_roll=params.moment_deadband_pitch=.015;
+      params.aligned_moment_roll=params.aligned_moment_pitch=.04;
+      // Only the ten-pad response fixture changes its angular speed budget.
+      if(policy=="response"){
+        params.max_angular_speed=12.25*std::acos(-1.)/180.;
+        // Leave rounding room for the rotated TCP vector at saturation.
+        params.max_step_angle=params.max_angular_speed*step*(1.-8.*std::numeric_limits<double>::epsilon());
+      }
+      params.gain_roll=policy=="response" ? .8 : .15;
+      params.gain_pitch=policy=="response" ? .4 : .15;
+    }
+    rp::Core second(params);
+    rp::Input other{};
+    other.session_tared=true;
+#endif
+    rp::Core primary(params);
+    rp::Input first{};
+    first.session_tared=true;
     b.state();
     std::string cmd;
     while(std::cin>>cmd){
+      auto *selected=&primary;
+      auto *input=&first;
+#ifdef DUAL
+      if(cmd=="left"){std::cin>>cmd; selected=&second; input=&other;}
+      if(cmd=="angular_limits"){
+        std::cout<<params.max_angular_speed<<' '<<params.max_step_angle<<std::endl;
+        continue;
+      }
+      if(cmd=="pair"){b.pair();continue;}
+      if(cmd=="hold"){
+        int id; std::cin>>id;
+        b.side=sv::Side(id);
+        b.state(int(b.controller.holdSide(b.key,b.side,42)));
+        continue;
+      }
+      if(cmd=="ack"){
+        auto h=b.controller.state().hold;
+        std::cout<<int(h.side)<<' '<<h.request_id<<' '<<h.command_held<<' '
+                 <<h.measured_stopped<<' '<<h.confirmed_ns<<std::endl;
+        continue;
+      }
+#endif
+      auto &core=*selected;
+      auto &in=*input;
       if(cmd=="tick") b.step();
       else if(cmd=="send") b.send();
       else if(cmd=="stop") b.state(int(b.controller.stop(b.key,37)));
@@ -186,7 +273,7 @@ int main(int argc,char **argv){
         read_vector(in.orientation_xyzw); read_vector(in.position_reference);
         std::cout<<core.start(0.,in.orientation_xyzw,in.position_reference)<<std::endl;
       } else if(cmd=="force"){
-        in.dt=.02; in.now+=in.dt;
+        in.dt=step; in.now+=in.dt;
         read_vector(in.orientation_xyzw); read_vector(in.position_reference); read_vector(in.wrench);
         in.forward_force_n=rp::project_forward_force(params.forward,in.orientation_xyzw,in.wrench);
         auto r=core.step(in);
