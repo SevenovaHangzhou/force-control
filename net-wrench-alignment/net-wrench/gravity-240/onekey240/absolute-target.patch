@@ -1,0 +1,29 @@
+--- a/integ_operator_web/cartesian/real_distance.py
++++ b/integ_operator_web/cartesian/real_distance.py
+@@ -12,6 +12,8 @@
+ from .real_source import RealRollingSource
+ from .rolling_stream import Knot
+
++# The manual relative jog shares this constant with the keyboard UI.
++# Absolute targets use the complete finite-path checks below.
+ MAX_DISTANCE_MM = 100.
+
+
+@@ -67,8 +69,6 @@
+                 target_rotation = mink.SO3.from_matrix(self.world_rotation @ local)
+         distance_mm = float(np.linalg.norm(target_position-self.position)*1000)
+         angle_deg = float(np.rad2deg(np.linalg.norm((self.rotation.inverse() @ target_rotation).log())))
+-        if distance_mm > MAX_DISTANCE_MM + 1e-8:
+-            raise JogError('bad_distance', f'绝对目标距起点 {distance_mm:.3f} mm，单次路径最多 {MAX_DISTANCE_MM:g} mm')
+         if distance_mm < 1e-6 and angle_deg < 1e-6:
+             raise JogError('pose_unchanged', '目标与当前 TCP 位姿相同，无需移动')
+         self._prepare_target(target_position, target_rotation, command['speed_mm_s'], command['speed_deg_s'], cancelled)
+@@ -83,8 +83,6 @@
+         distances = {side: float(np.linalg.norm(target[0] - starts[side].translation()) * 1000) for side, target in targets.items()}
+         angles = {side: float(np.rad2deg(np.linalg.norm(rotations[side]))) for side in targets}
+         distance_mm, angle_deg = max(distances.values()), max(angles.values())
+-        if distance_mm > MAX_DISTANCE_MM + 1e-8:
+-            raise JogError('bad_distance', f'任一TCP单次路径不得超过 {MAX_DISTANCE_MM:g} mm')
+         if distance_mm < 1e-6 and angle_deg < 1e-6:
+             raise JogError('pose_unchanged', '目标与当前双臂位姿相同')
+         tasks = {side: mink.FrameTask(self.model.chains[side].tip, 'body', position_cost=1., orientation_cost=1.) for side in targets}
