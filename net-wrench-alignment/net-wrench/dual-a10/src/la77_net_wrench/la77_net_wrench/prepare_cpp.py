@@ -1,4 +1,4 @@
-"""One-shot validation and coefficient packing. No ROS, live reads or file writes."""
+"""One-shot validation, optional startup zero and coefficient packing. No file writes."""
 import hashlib
 import json
 from pathlib import Path
@@ -61,15 +61,32 @@ def pack_side(model, training, side, pipe):
     return result
 
 
-def prepare(bundle, model_path, runtime, coverage, stream):
+def prepare(bundle, model_path, runtime, coverage, stream, directory=None, domain=None,
+            slaves=None, age_ns=None, phase=None, cancelled=lambda: False):
     model = Compensator(bundle, model_path, runtime, backend='numpy')
+    runtime_digest = hashlib.sha256(Path(runtime).read_text().strip().encode()).hexdigest()
     training = TrainingSupport(coverage, model, bundle)
     pipes, pump, topic = configure(model, stream, 0.)
     if set(pipes) != {'left', 'right'}:
         raise ValueError('Expected two wrists')
     strategy = pipes['left'].strategy
-    return dict(strategy=strategy.name, pump_topic=topic or '', timeout=pump.timeout if pump else 0,
-                runtime=hashlib.sha256(Path(runtime).read_text().strip().encode()).hexdigest(),
+    source, template_id = None, ''
+    if directory is not None:
+        from .startup_zero import initialize, review_limits
+        if strategy.name != 'profile':
+            raise ValueError('startup_zero requires profile')
+        limits = [review_limits(model, Path(bundle).parent, side) for side in ('left', 'right')]
+        digest = hashlib.sha256(json.dumps(limits, sort_keys=True).encode())
+        for path in (bundle, runtime, coverage, stream):
+            if path:
+                digest.update(hashlib.sha256(Path(path).read_bytes()).digest())
+        template_id = digest.hexdigest()
+        if phase != 'validate':
+            source = initialize(model, bundle, dict(directory=directory, domain=int(domain),
+                                expected_slaves=int(slaves), age_s=int(age_ns)*1e-9), cancelled)
+    return dict(startup_source=source, template_id=template_id,
+                strategy=strategy.name, pump_topic=topic or '', timeout=pump.timeout if pump else 0,
+                runtime=runtime_digest,
                 calibration=getattr(strategy, 'version', model.bundle.get('assembly_id', '')),
                 session=str(model.bundle.get('session_zero', {}).get('window_last_ns', '')),
                 sides=[pack_side(model, training, side, pipes[side]) for side in ('left', 'right')])

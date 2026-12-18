@@ -13,6 +13,12 @@ struct SourceConfig {
   std::string directory, segment;
   int64_t domain{}, slaves{};
   Ns max_age{};
+  int64_t zero_pid{}, zero_created_ns{};
+  uint64_t zero_inode{};
+  bool same_writer(const SourceConfig &other) const {
+    return zero_pid > 0 && zero_pid == other.zero_pid && zero_inode == other.zero_inode &&
+           zero_created_ns == other.zero_created_ns && segment == other.segment;
+  }
 };
 
 // Owned exclusively by the single-threaded executor. Validate the entire
@@ -20,6 +26,8 @@ struct SourceConfig {
 class Source {
  public:
   static std::unique_ptr<Source> open(const SourceConfig &, const Pipeline &, const Pipeline &);
+  // Low-rate discovery only. Never call this from the sample-processing loop.
+  static SourceConfig probe(SourceConfig, const Pipeline &, const Pipeline &);
   ~Source();
   size_t read();
   bool healthy(int i, Ns now) const {

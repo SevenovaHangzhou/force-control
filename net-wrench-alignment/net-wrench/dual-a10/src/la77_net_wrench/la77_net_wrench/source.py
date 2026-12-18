@@ -10,7 +10,8 @@ class SourceFault(RuntimeError):
 
 
 class WristSource:
-    def __init__(self, compensator, *, domain, directory, segment='', age_s=.2, expected_slaves=27):
+    def __init__(self, compensator, *, domain, directory, segment='', age_s=.2, expected_slaves=27,
+                 writer_pid=None, inode=None, created_ns=None):
         self.compensator, self.age_s = compensator, age_s
         self.expected_slaves = expected_slaves
         self.required = ['ethercat_master/link_up', 'ethercat_master/slaves_responding',
@@ -41,6 +42,10 @@ class WristSource:
                 reader.close()
             raise SourceFault(f'Expected one active Runtime-LOG source for domain {domain}, found {len(matches)}')
         self.reader = matches[0]
+        if writer_pid is not None and (self.reader.writer_pid, self.reader.inode,
+                                        self.reader.created_monotonic_ns) != (writer_pid, inode, created_ns):
+            self.reader.close()
+            raise SourceFault('Runtime-LOG writer changed since startup zero')
         self.reader.next = self.reader.head() + 1
         self.columns = np.array([self.reader.fields.index(name) for name in self.required], dtype=np.intp)
         self.index = {name: i for i, name in enumerate(self.required)}

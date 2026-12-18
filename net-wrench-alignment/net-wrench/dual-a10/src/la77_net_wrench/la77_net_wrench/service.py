@@ -13,19 +13,25 @@ from .strategies import ShortWindow
 
 class StreamServices:
     def setup_stream(self, ttl_ms, pump_topic):
-        from la77_wrench_interfaces.srv import AcquireStream, ConfirmUnloaded, StreamLease
+        from la77_wrench_interfaces.srv import ConfirmUnloaded, StreamLease
         self.leases = Leases(ttl_ms)
         self.active = set()
         self.started_ns = {}
         self.owner = {}
         self.poll_timer.cancel()
-        self.create_service(AcquireStream, '~/acquire', self.acquire)
+        self.acquisition = None
+        if self.recovery is None:
+            self.enable_acquisition()
         self.create_service(StreamLease, '~/renew', self.renew)
         self.create_service(StreamLease, '~/release', self.release)
         self.create_service(ConfirmUnloaded, '~/confirm_unloaded', self.confirm)
         if self.pump is not None:
             self.pump_sub = self.create_subscription(Bool, pump_topic, self.pump_feedback, 1)
         self.add_on_set_parameters_callback(self.change_rate)
+
+    def enable_acquisition(self):
+        from la77_wrench_interfaces.srv import AcquireStream
+        self.acquisition = self.create_service(AcquireStream, '~/acquire', self.acquire)
 
     def pump_feedback(self, msg):
         self.pump.update(time.time_ns(), msg.data if self.count_publishers(self.pump_sub.topic_name) == 1 else None)
@@ -79,6 +85,9 @@ class StreamServices:
 
     def acquire(self, request, response):
         self.expire_leases()
+        if self.recovery and self.recovery.state != 'READY':
+            response.reason = self.recovery.state
+            return response
         if self.faulted:
             response.reason = self.last_error
             return response

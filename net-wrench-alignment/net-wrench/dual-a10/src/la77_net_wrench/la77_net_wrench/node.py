@@ -10,7 +10,7 @@ from rclpy.signals import SignalHandlerOptions
 from rclpy.executors import ExternalShutdownException
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from ament_index_python.packages import get_package_share_directory
-from geometry_msgs.msg import WrenchStamped
+from geometry_msgs.msg import Vector3Stamped, WrenchStamped
 from std_msgs.msg import Bool
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from .compensation import Compensator
@@ -21,14 +21,14 @@ from .coverage import TrainingSupport
 
 
 class NetWrenchNode(StreamServices, Node):
-    def __init__(self):
+    def __init__(self, cancelled=lambda: False):
         super().__init__('la77_net_wrench')
         share = Path(get_package_share_directory('la77_net_wrench'))
         defaults = dict(bundle_path=str(share/'config/compensation.json'), model_path=str(share/'config/model.urdf'),
                         coverage_path=str(share/'config/coverage.json'),
                         runtime_urdf_path='', shm_directory='/dev/shm', shm_segment='',
                         source_domain=int(os.environ.get('ROS_DOMAIN_ID', '0')), source_max_age_s=.2,
-                        expected_slaves=27, poll_period_s=.002, publish_auxiliary=False,
+                        expected_slaves=27, poll_period_s=.002, publish_auxiliary=False, startup_zero=False,
                         compute_backend='native', stream_config='', publish_rate_hz=0.0, lease_ttl_ms=10000)
         for key, value in defaults.items():
             self.declare_parameter(key, value)
@@ -44,8 +44,16 @@ class NetWrenchNode(StreamServices, Node):
         self.training_support = TrainingSupport(get('coverage_path'), self.compensator, get('bundle_path'))
         self.pipelines, self.pump, pump_topic = configure(
             self.compensator, get('stream_config'), get('publish_rate_hz'))
+        self.source_parameters = dict(domain=get('source_domain'), directory=get('shm_directory'),
+                                      segment=get('shm_segment'), age_s=get('source_max_age_s'),
+                                      expected_slaves=get('expected_slaves'))
+        self.recovery = None
+        if get('startup_zero'):
+            from .recovery import Recovery
+            self.recovery = Recovery(self, get, cancelled)
         qos = QoSProfile(depth=8, reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST)
         self.pubs, self.valid_pubs, self.wrench_messages = {}, {}, {}
+        self.base_pubs, self.base_messages, self.base_requested = {}, {}, set()
         self.valid = {side: False for side in self.compensator.bundle['sides']}
         self.count = dict.fromkeys(self.valid, 0)
         self.latest_positions = dict.fromkeys(self.valid)
@@ -59,6 +67,9 @@ class NetWrenchNode(StreamServices, Node):
                 topics.update(raw_wrench='raw_wrench', predicted_load='predicted_load')
             self.pubs[side] = {key: self.create_publisher(WrenchStamped, f'~/{side}/{topic}', qos) for key, topic in topics.items()}
             self.wrench_messages[side] = {key: WrenchStamped() for key in topics}
+            self.base_pubs[side] = self.create_publisher(Vector3Stamped, f'~/{side}/force_base', qos)
+            self.base_messages[side] = Vector3Stamped()
+            self.base_messages[side].header.frame_id = 'base_footprint'
             for message in self.wrench_messages[side].values():
                 message.header.frame_id = self.compensator.bundle['sides'][side]['sensor_frame']
             self.valid_pubs[side] = self.create_publisher(Bool, f'~/{side}/valid', 1)
@@ -75,14 +86,13 @@ class NetWrenchNode(StreamServices, Node):
         self.previous_poll_ns = None
         self.poll_overruns = self.missed_polls = self.max_gap_ns = 0
         self.max_net_age_ns = dict.fromkeys(self.valid, 0)
-        self.source_parameters = dict(domain=get('source_domain'), directory=get('shm_directory'),
-                                      segment=get('shm_segment'), age_s=get('source_max_age_s'),
-                                      expected_slaves=get('expected_slaves'))
         self.poll_timer = self.create_timer(get('poll_period_s'), self.poll)
         self.health_timer = self.create_timer(.1, self.publish_validity)
         self.diag_timer = self.create_timer(1., self.publish_diagnostics)
         self.setup_stream(get('lease_ttl_ms'), pump_topic)
-        self.get_logger().info('Waiting for stream leases')
+        if self.recovery:
+            self.watch = self.create_timer(.5, self.recovery.check)
+        self.get_logger().info('WAIT_RUNTIME_LOG' if self.recovery else 'Waiting for stream leases')
 
     def poll(self):
         self.expire_leases()
@@ -128,6 +138,13 @@ class NetWrenchNode(StreamServices, Node):
                         raise RuntimeError('NET_SAMPLE_EXPIRED:' + side)
                     self.max_net_age_ns[side] = max(self.max_net_age_ns[side], age)
                     self.publish_wrench(side, 'external_wrench', stamp, net)
+                    if side in self.base_requested:
+                        i = int(rows['stamp_ns'].searchsorted(stamp))
+                        f = self.compensator.gravity[side].force_base(rows['positions'], i, net[:3])
+                        message = self.base_messages[side]
+                        message.header.stamp = self.wrench_messages[side]['external_wrench'].header.stamp
+                        message.vector.x, message.vector.y, message.vector.z = map(float, f)
+                        self.base_pubs[side].publish(message)
                     if self.auxiliary:
                         self.publish_wrench(side, 'raw_wrench', stamp, counts / pipe.units)
                         self.publish_wrench(side, 'predicted_load', stamp, load)
@@ -138,6 +155,9 @@ class NetWrenchNode(StreamServices, Node):
             self.max_poll_ns = max(self.max_poll_ns, elapsed)
             self.poll_overruns += int(elapsed > self.poll_period_ns)
         except Exception as exc:
+            if self.recovery:
+                self.recovery.pause('WAIT_RUNTIME_LOG', str(exc))
+                return
             self.faulted = True
             self.last_error = str(exc)
             self.valid = dict.fromkeys(self.valid, False)
@@ -161,6 +181,7 @@ class NetWrenchNode(StreamServices, Node):
         self.pubs[side][kind].publish(message)
 
     def publish_validity(self):
+        self.base_requested = {s for s, pub in self.base_pubs.items() if pub.get_subscription_count()}
         for side, publisher in self.valid_pubs.items():
             latest = self.latest_positions[side]
             if self.valid[side] and latest is not None:
@@ -203,6 +224,8 @@ class NetWrenchNode(StreamServices, Node):
             status.level = (DiagnosticStatus.OK if supported else DiagnosticStatus.WARN) if self.valid[side] else DiagnosticStatus.ERROR if self.faulted else DiagnosticStatus.WARN
             if self.faulted:
                 status.message = self.last_error
+            elif self.recovery and self.recovery.state != 'READY':
+                status.message = self.recovery.state
             elif side not in self.active:
                 status.message = 'IDLE'
             elif not strategy.ready:
@@ -220,7 +243,12 @@ class NetWrenchNode(StreamServices, Node):
                                    poll_overruns=self.poll_overruns, max_net_age_ms=self.max_net_age_ns[side]/1e6,
                                    writer_pid=self.source.reader.writer_pid if self.source else 0,
                                    source_cycles=self.source.total_cycles if self.source else 0,
-                                   source_valid=self.valid[side], static_only=True, automatic_tare=False,
+                                   source_valid=self.valid[side], static_only=True,
+                                   automatic_tare=bool(self.recovery), startup_zero=bool(self.recovery),
+                                   startup_state=self.recovery.state if self.recovery else 'READY',
+                                   startup_detail=self.recovery.detail if self.recovery else '',
+                                   zero_attempts=self.recovery.attempts if self.recovery else 0,
+                                   zero_sessions=self.recovery.sessions if self.recovery else 0,
                                    coverage_supported=bool(self.valid[side] and supported), force_error_guaranteed=False)
             binding = self.compensator.bundle['sides'][side]
             values.update(active_leases=self.leases.count(side), strategy=strategy.name,
@@ -235,6 +263,8 @@ class NetWrenchNode(StreamServices, Node):
                           mass_kg=self.compensator.models[side]['mass'],
                           calibration_id=self.compensator.bundle.get('assembly_id', ''),
                           session_zero=(strategy.zero_ns or '') if local else self.compensator.bundle.get('session_zero', {}).get('window_last_ns', ''))
+            if self.recovery and self.recovery.state != 'READY':
+                values.update(tare_state=self.recovery.state, session_zero='')
             if candidate:
                 values.update(bias_owner='ABCD', model_kind=strategy.name,
                               calibration_id=strategy.version, session_zero=strategy.zero_ns or '',
@@ -252,6 +282,8 @@ class NetWrenchNode(StreamServices, Node):
         self.max_poll_ns = self.max_poll_cycles = 0
 
     def destroy_node(self):
+        if self.recovery:
+            self.recovery.close()
         self.valid = dict.fromkeys(self.valid, False)
         if rclpy.ok():
             self.publish_validity()
@@ -272,7 +304,7 @@ def main(args=None):
     previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM)}
     node = None
     try:
-        node = NetWrenchNode()
+        node = NetWrenchNode(cancelled=lambda: stopping)
         executor = rclpy.executors.SingleThreadedExecutor()
         executor.add_node(node)
         try:

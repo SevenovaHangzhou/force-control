@@ -43,8 +43,22 @@ std::unique_ptr<Source> Source::open(const SourceConfig &cfg, const Pipeline &l,
   check(bool(result), "No matching active Runtime-LOG source");
   return result;
 }
+SourceConfig Source::probe(SourceConfig cfg, const Pipeline &l, const Pipeline &r) {
+  cfg.segment.clear();
+  cfg.zero_pid = 0;
+  auto current = open(cfg, l, r);
+  auto seq = current->cursor;
+  check(seq > 0, "Waiting for first Runtime-LOG cycle");
+  auto row = current->data + current->header + (seq % current->slots) * current->stride;
+  auto t = load<Ns>(row+8);
+  auto now = clock_ns();
+  check(acquire<uint64_t>(row) == seq && t > 0 && now >= t && now-t <= cfg.max_age,
+        "Runtime-LOG head is stale");
+  return current->config;
+}
 bool Source::active() const {
   return acquire<uint32_t>(data+28) == 1 && load<int64_t>(data+32) == pid &&
+         load<int64_t>(data+48) == config.zero_created_ns &&
          (::kill(pid, 0) == 0 || errno == EPERM);
 }
 void Source::bind(const std::string &path, const Pipeline &l, const Pipeline &r) {
@@ -68,6 +82,14 @@ void Source::bind(const std::string &path, const Pipeline &l, const Pipeline &r)
   check(slots && header%8==0 && stride%8==0 && header >= 320+64*fields &&
         stride >= 24+8*fields && length >= header+size_t(slots)*stride, "Invalid ring layout");
   pid = load<int64_t>(data+32);
+  if (config.zero_pid) {
+    check(pid == config.zero_pid && st.st_ino == config.zero_inode &&
+          load<int64_t>(data+48) == config.zero_created_ns, "Runtime-LOG writer changed since startup zero");
+  }
+  config.segment = path;
+  config.zero_pid = pid;
+  config.zero_inode = st.st_ino;
+  config.zero_created_ns = load<int64_t>(data+48);
   check(pid > 0 && pid <= INT32_MAX && active(), "Inactive Runtime-LOG");
   std::istringstream info(std::string(data+192, strnlen(data+192,128)));
   std::string word;

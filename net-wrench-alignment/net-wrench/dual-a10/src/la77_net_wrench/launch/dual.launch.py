@@ -7,11 +7,17 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
+def check_exit(event, context):
+    if event.returncode and not context.is_shutdown:
+        raise RuntimeError(f'Net wrench exited with status {event.returncode}')
+
+
 def generate_launch_description():
     share = Path(get_package_share_directory('la77_net_wrench'))
     return LaunchDescription([
         DeclareLaunchArgument('runtime_urdf', description='Current composed runtime URDF file, required'),
         DeclareLaunchArgument("stream_config", default_value=""),
+        DeclareLaunchArgument("startup_zero", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument('params_file', default_value=str(share/'config/node.yaml')),
         DeclareLaunchArgument('bundle', default_value=str(share/'config/compensation.json')),
         DeclareLaunchArgument('model', default_value=str(share/'config/model.urdf')),
@@ -21,8 +27,10 @@ def generate_launch_description():
         Node(package='la77_net_wrench', executable=PythonExpression([
              "'net_wrench' if '", LaunchConfiguration('compute_backend'),
              "' == 'native' else 'net_wrench_python'"]), name='la77_net_wrench', output='screen',
+             on_exit=check_exit,
              parameters=[LaunchConfiguration('params_file'),
                          {'stream_config': ParameterValue(LaunchConfiguration('stream_config'), value_type=str),
+                          'startup_zero': ParameterValue(LaunchConfiguration('startup_zero'), value_type=bool),
                           'runtime_urdf_path': LaunchConfiguration('runtime_urdf'),
                           'bundle_path': LaunchConfiguration('bundle'), 'model_path': LaunchConfiguration('model'),
                           'coverage_path': LaunchConfiguration('coverage'),

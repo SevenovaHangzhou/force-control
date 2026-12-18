@@ -14,4 +14,5 @@ setup(name='la77_net_wrench', version='0.2.0', packages=find_packages(),
       maintainer='LA77 demo', maintainer_email='demo@example.invalid',
       description='Read-only dual-wrist static physical and configuration compensation',
       license='Proprietary', entry_points={'console_scripts': ['net_wrench_python = la77_net_wrench.node:main',
+          'contact_detector = la77_net_wrench.contact_node:main',
           'wrench_client = la77_net_wrench.client:main']})

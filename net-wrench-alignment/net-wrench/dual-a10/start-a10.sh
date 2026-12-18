@@ -3,21 +3,31 @@ set -eo pipefail
 source /usr/local/libexec/la77-cpu27-entry.sh
 release=$(cd "$(dirname "$0")" && pwd)
 export LA77_BUILD_ROOT="$release/.work"
+# Keep the lock across exec, including manual launches alongside systemd.
+exec 9>"$LA77_BUILD_ROOT/a10.lock"
+if ! /usr/bin/flock -n 9; then
+    echo "Dual A10 launcher already active for this release" >&2
+    exit 73
+fi
 runtime_model="$HOME/Robot_sev/runtime/generated/advantech_full-real/robot_description.xml"
-source_path=$(/usr/bin/python3 - "$release/a10/compensation.json" <<'PY'
+profile=${LA77_A10_PROFILE:-"$release/a10"}
+stream_config=${LA77_STREAM_CONFIG:-"$release/stream.json"}
+startup_zero=$(/usr/bin/python3 - "$profile/compensation.json" "$stream_config" <<'PY'
 import json, sys
 from pathlib import Path
+if json.loads(Path(sys.argv[2]).read_text()).get("strategy", "profile") == "profile":
+    print("true")
+    sys.exit(0)
 record=json.loads(Path(sys.argv[1]).read_text())['session_zero']
 if record['boot_id'] != Path('/proc/sys/kernel/random/boot_id').read_text().strip():
     raise SystemExit('A10 zero record belongs to a previous boot')
 source=Path('/dev/shm')/record['source']
-if not source.is_file():
+if not source.is_file() or not source.stat().st_size:
     raise SystemExit('A10 zero record belongs to a different Runtime-LOG source')
-print(source)
+print("false")
 PY
 )
-test -s "$source_path"
-stream_config=${LA77_STREAM_CONFIG:-"$release/stream.json"}
 exec /bin/bash "$release/start-cpu27.sh" "$runtime_model" \
-    bundle:="$release/a10/compensation.json" model:="$release/a10/model.urdf" \
-    coverage:="$release/a10/coverage.json" params_file:="$release/a10/node.yaml" stream_config:="$stream_config"
+    bundle:="$profile/compensation.json" model:="$profile/model.urdf" \
+    coverage:="$profile/coverage.json" params_file:="$profile/node.yaml" stream_config:="$stream_config" \
+    startup_zero:="$startup_zero"

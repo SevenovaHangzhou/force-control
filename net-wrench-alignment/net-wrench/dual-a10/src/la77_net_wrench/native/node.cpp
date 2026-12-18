@@ -1,6 +1,7 @@
 #include "source.hpp"
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
+#include <geometry_msgs/msg/vector3_stamped.hpp>
 #include <geometry_msgs/msg/wrench_stamped.hpp>
 #include <la77_wrench_interfaces/srv/acquire_stream.hpp>
 #include <la77_wrench_interfaces/srv/confirm_unloaded.hpp>
@@ -10,6 +11,8 @@
 #include <yaml-cpp/yaml.h>
 #include <sys/random.h>
 #include <csignal>
+#include <atomic>
+#include <future>
 #include <cmath>
 #include <map>
 
@@ -17,14 +20,16 @@ namespace la77 {
 using namespace std::chrono_literals;
 using namespace la77_wrench_interfaces::srv;
 using Wrench = geometry_msgs::msg::WrenchStamped;
+using Force = geometry_msgs::msg::Vector3Stamped;
 using Bool = std_msgs::msg::Bool;
 using Diagnostics = diagnostic_msgs::msg::DiagnosticArray;
 using Status = diagnostic_msgs::msg::DiagnosticStatus;
 using ParamsResult = rcl_interfaces::msg::SetParametersResult;
-YAML::Node prepare(std::array<std::string,5> paths);
+YAML::Node prepare(std::array<std::string,5>, const SourceConfig *, const std::atomic_bool &, bool);
 
 namespace {
-volatile std::sig_atomic_t stop = 0;
+static_assert(std::atomic_bool::is_always_lock_free);
+std::atomic_bool stop{false};
 void quit(int) { stop = 1; }
 Ns mono() { return clock_ns(CLOCK_MONOTONIC); }
 Ns seconds(double x) {
@@ -54,6 +59,9 @@ struct Arm {
   bool valid{};
   uint64_t published{};
   rclcpp::Publisher<Wrench>::SharedPtr net, raw, load;
+  rclcpp::Publisher<Force>::SharedPtr base_pub;
+  Force base_force;
+  bool base_requested{};
   rclcpp::Publisher<Bool>::SharedPtr valid_pub, source_pub, coverage_pub;
   Wrench message;
   Support support{};
@@ -76,6 +84,14 @@ struct Arm {
 class Node final : public rclcpp::Node {
   std::array<Arm,2> arms;
   SourceConfig source_cfg;
+  bool startup{};
+  std::array<std::string,5> paths;
+  SourceConfig measuring;
+  std::atomic_bool cancel_zero{false};
+  std::future<YAML::Node> zero_job;
+  std::string state{"READY"}, detail, template_id;
+  Ns retry_at{};
+  uint64_t zero_attempts{}, zero_sessions{};
   std::unique_ptr<Source> source;
   std::map<std::string,Lease> leases;
   Ns expiry{INT64_MAX}, ttl{}, period{}, previous{}, max_poll{}, max_gap{};
@@ -85,7 +101,7 @@ class Node final : public rclcpp::Node {
   double rate{};
   Pump pump;
   std::string runtime, calibration, session, fault;
-  rclcpp::TimerBase::SharedPtr timer, health, diagnostic;
+  rclcpp::TimerBase::SharedPtr timer, health, diagnostic, watch;
   rclcpp::Subscription<Bool>::SharedPtr feedback;
   rclcpp::Publisher<Diagnostics>::SharedPtr diag;
   rclcpp::Service<AcquireStream>::SharedPtr acquire;
@@ -112,11 +128,14 @@ class Node final : public rclcpp::Node {
     ttl = ttl_ms*1000000;
     bool aux = declare_parameter<bool>("publish_auxiliary",false);
     check(str("compute_backend","native")=="native", "Use net_wrench_python for NumPy");
-    const auto cfg = prepare({str("bundle_path",root+"compensation.json"),str("model_path",root+"model.urdf"),
-                              str("runtime_urdf_path"),str("coverage_path",root+"coverage.json"),str("stream_config")});
+    startup = declare_parameter<bool>("startup_zero",false);
+    paths = {str("bundle_path",root+"compensation.json"),str("model_path",root+"model.urdf"),
+             str("runtime_urdf_path"),str("coverage_path",root+"coverage.json"),str("stream_config")};
+    const auto cfg = prepare(paths, startup ? &source_cfg : nullptr, stop, startup);
+    if (startup) template_id = cfg["template_id"].as<std::string>();
     runtime = cfg["runtime"].as<std::string>();
     calibration = cfg["calibration"].as<std::string>();
-    session = cfg["session"].as<std::string>();
+    if (!startup) session = cfg["session"].as<std::string>();
     pump.timeout = cfg["timeout"].as<Ns>();
     std::string topic = cfg["pump_topic"].as<std::string>();
     if (!topic.empty()) {
@@ -131,6 +150,8 @@ class Node final : public rclcpp::Node {
       std::string base = std::string("~/")+sides[i]+"/";
       auto qos = rclcpp::QoS(8).best_effort();
       a.net = create_publisher<Wrench>(base+"external_wrench",qos);
+      a.base_pub = create_publisher<Force>(base+"force_base",qos);
+      a.base_force.header.frame_id = "base_footprint";
       if (aux) {
         a.raw = create_publisher<Wrench>(base+"raw_wrench",qos);
         a.load = create_publisher<Wrench>(base+"predicted_load",qos);
@@ -144,43 +165,10 @@ class Node final : public rclcpp::Node {
     timer->cancel();
     health = create_wall_timer(100ms,[this]{expire(); validity();});
     diagnostic = create_wall_timer(1s,[this]{diagnose();});
-    acquire = create_service<AcquireStream>("~/acquire",
-      [this](AcquireStream::Request::SharedPtr req, AcquireStream::Response::SharedPtr out) {
-        expire();
-        if (!fault.empty()) { out->reason=fault; return; }
-        try {
-          int m = mask(req->side);
-          check(m && req->client_id.find_first_not_of(" \t\r\n\v\f")!=std::string::npos &&
-                req->client_id.size()<=64, "INVALID_CLIENT_OR_SIDE");
-          std::string key;
-          for (const auto &[id,entry] : leases) {
-            if (entry.client != req->client_id) continue;
-            check(m==entry.mask, "CLIENT_SIDE_CONFLICT");
-            key=id;
-          }
-          if (key.empty()) {
-            check(leases.size()<64, "TOO_MANY_LEASES");
-            key = token();
-            check(!leases.count(key), "Lease token collision");
-          }
-          if (!source) {
-            try { source = Source::open(source_cfg,*arms[0].pipe,*arms[1].pipe); }
-            catch (const std::exception &e) {
-              out->reason=std::string("SOURCE_UNAVAILABLE: ")+e.what();
-              return;
-            }
-            timer->reset();
-          }
-          leases[key] = {req->client_id,m,mono()+ttl};
-          reconcile();
-          out->lease_id=key;
-          out->accepted=true;
-          out->reason="ACQUIRED";
-          out->ttl_ms=ttl/1000000;
-          out->strategy=arms[0].pipe->name;
-          out->publish_rate_hz=rate;
-        } catch (const std::exception &e) { out->reason=e.what(); }
-      });
+    if (startup) {
+      state = "WAIT_RUNTIME_LOG";
+      watch = create_wall_timer(500ms, [this]{ supervise(); });
+    } else enable_acquire();
     auto manage = [this](bool remove) {
       return [this,remove](StreamLease::Request::SharedPtr req, StreamLease::Response::SharedPtr out) {
         expire();
@@ -234,7 +222,12 @@ class Node final : public rclcpp::Node {
     });
     interval=mono();
     cpu=clock_ns(CLOCK_PROCESS_CPUTIME_ID);
-    RCLCPP_INFO(get_logger(),"C++ dual wrist, strategy=%s, waiting for leases",arms[0].pipe->name.c_str());
+    RCLCPP_INFO(get_logger(),"C++ dual wrist, strategy=%s, %s",arms[0].pipe->name.c_str(),
+                startup ? "WAIT_RUNTIME_LOG" : "waiting for leases");
+  }
+  ~Node() override {
+    cancel_zero = true;
+    if (zero_job.valid()) zero_job.wait();
   }
   void shutdown_stream() {
     leases.clear();
@@ -242,6 +235,116 @@ class Node final : public rclcpp::Node {
     validity();
   }
  private:
+  void pause(const std::string &next, const std::string &reason) {
+    if (acquire) {
+      acquire.reset();
+      shutdown_stream();
+    }
+    if (state != next || detail != reason)
+      RCLCPP_WARN(get_logger(),"%s: %s",next.c_str(),reason.c_str());
+    state=next;
+    detail=reason;
+  }
+  void ready() {
+    enable_acquire();
+    state="READY";
+    detail.clear();
+    RCLCPP_INFO(get_logger(),"Dual A10 zero verified, waiting for leases");
+  }
+  // Only the 2 Hz supervisor touches discovery and calibration. Never block the
+  // executor waiting for the 12 s window or carry a lease across a source change.
+  void supervise() {
+    if (stop) return;
+    SourceConfig current;
+    try {
+      current=Source::probe(source_cfg,*arms[0].pipe,*arms[1].pipe);
+    } catch (const std::exception &e) {
+      cancel_zero=true;
+      pause("WAIT_RUNTIME_LOG",e.what());
+      return;
+    }
+    if (zero_job.valid()) {
+      if (!current.same_writer(measuring)) cancel_zero=true;
+      if (zero_job.wait_for(0s)!=std::future_status::ready) return;
+      try {
+        auto result=zero_job.get();
+        const auto bound=result["startup_source"];
+        SourceConfig verified=current;
+        verified.segment=bound["segment"].as<std::string>();
+        verified.zero_pid=bound["writer_pid"].as<int64_t>();
+        verified.zero_inode=bound["inode"].as<uint64_t>();
+        verified.zero_created_ns=bound["created_ns"].as<int64_t>();
+        check(!cancel_zero && current.same_writer(verified), "Writer changed while zeroing");
+        check(result["template_id"].as<std::string>()==template_id,
+              "Calibration or startup configuration changed; restart required");
+        std::array<std::unique_ptr<Pipeline>,2> fresh;
+        for (int i=0;i<2;++i) fresh[i]=std::make_unique<Pipeline>(result,i,rate);
+        session=result["session"].as<std::string>();
+        source_cfg=current;
+        for (int i=0;i<2;++i) arms[i].pipe=std::move(fresh[i]);
+        ++zero_sessions;
+        ready();
+      } catch (const std::exception &e) {
+        retry_at=mono()+2000000000LL;
+        pause("ZERO_RETRY",e.what());
+      }
+      return;
+    }
+    if (current.same_writer(source_cfg)) {
+      if (!acquire) ready();
+      return;
+    }
+    if (mono()<retry_at) return;
+    pause("ZEROING","collecting and checking both wrists");
+    source_cfg.zero_pid=0;
+    session.clear();
+    measuring=current;
+    cancel_zero=false;
+    ++zero_attempts;
+    zero_job=std::async(std::launch::async,[this] {
+      return prepare(paths,&measuring,cancel_zero,false);
+    });
+  }
+  void enable_acquire() {
+    if (acquire) return;
+    acquire = create_service<AcquireStream>("~/acquire",
+      [this](AcquireStream::Request::SharedPtr req, AcquireStream::Response::SharedPtr out) {
+        expire();
+        if (!fault.empty() || state!="READY") { out->reason=fault.empty()?state:fault; return; }
+        try {
+          int m = mask(req->side);
+          check(m && req->client_id.find_first_not_of(" \t\r\n\v\f")!=std::string::npos &&
+                req->client_id.size()<=64, "INVALID_CLIENT_OR_SIDE");
+          std::string key;
+          for (const auto &[id,entry] : leases) {
+            if (entry.client != req->client_id) continue;
+            check(m==entry.mask, "CLIENT_SIDE_CONFLICT");
+            key=id;
+          }
+          if (key.empty()) {
+            check(leases.size()<64, "TOO_MANY_LEASES");
+            key = token();
+            check(!leases.count(key), "Lease token collision");
+          }
+          if (!source) {
+            try { source = Source::open(source_cfg,*arms[0].pipe,*arms[1].pipe); }
+            catch (const std::exception &e) {
+              out->reason=std::string("SOURCE_UNAVAILABLE: ")+e.what();
+              return;
+            }
+            timer->reset();
+          }
+          leases[key] = {req->client_id,m,mono()+ttl};
+          reconcile();
+          out->lease_id=key;
+          out->accepted=true;
+          out->reason="ACQUIRED";
+          out->ttl_ms=ttl/1000000;
+          out->strategy=arms[0].pipe->name;
+          out->publish_rate_hz=rate;
+        } catch (const std::exception &e) { out->reason=e.what(); }
+      });
+  }
   void reconcile() {
     expiry=INT64_MAX;
     int count[2]{};
@@ -321,6 +424,13 @@ class Node final : public rclcpp::Node {
           a.max_age=std::max(a.max_age,age);
           a.message.header.stamp=rclcpp::Time(s.stamp);
           a.send(a.net,o.net);
+          if (a.base_requested) {
+            const auto f = a.pipe->force_base(s,o.net);
+            a.base_force.header.stamp = a.message.header.stamp;
+            auto &v = a.base_force.vector;
+            v.x = f[0]; v.y = f[1]; v.z = f[2];
+            a.base_pub->publish(a.base_force);
+          }
           if (a.raw) { a.send(a.raw,o.raw); a.send(a.load,o.load); }
           ++a.published;
         }
@@ -329,6 +439,10 @@ class Node final : public rclcpp::Node {
       max_poll=std::max(max_poll,elapsed);
       overruns+=elapsed>period;
     } catch (const std::exception &e) {
+      if (startup) {
+        pause("WAIT_RUNTIME_LOG",e.what());
+        return;
+      }
       fault=e.what();
       shutdown_stream();
       diagnose();
@@ -337,6 +451,7 @@ class Node final : public rclcpp::Node {
   }
   void validity() {
     for (auto &a : arms) {
+      a.base_requested = a.base_pub->get_subscription_count() > 0;
       a.support=a.valid ? a.pipe->assess() : Support{};
       a.valid_pub->publish(flag(a.valid));
       a.source_pub->publish(flag(a.valid));
@@ -359,6 +474,7 @@ class Node final : public rclcpp::Node {
       bool ok=a.valid && a.support.supported;
       d.level=!fault.empty() ? Status::ERROR : ok ? Status::OK : Status::WARN;
       if (!fault.empty()) d.message=fault;
+      else if (state!="READY") d.message=state;
       else if (!a.leases) d.message="IDLE";
       else if (!p.ready) d.message=p.status;
       else if (!a.valid) d.message="WAITING_FOR_SAMPLES";
@@ -386,13 +502,18 @@ class Node final : public rclcpp::Node {
       number("source_cycles",source ? source->cycles : 0);
       add("source_valid",boolean(a.valid));
       add("static_only","True");
-      add("automatic_tare","False");
+      add("automatic_tare",boolean(startup));
+      add("startup_zero",boolean(startup));
+      add("startup_state",state);
+      add("startup_detail",detail);
+      number("zero_attempts",zero_attempts);
+      number("zero_sessions",zero_sessions);
       add("coverage_supported",boolean(ok));
       add("force_error_guaranteed","False");
       number("active_leases",a.leases);
       add("strategy",p.name);
       number("publish_rate_hz",rate);
-      add("tare_state",p.status);
+      add("tare_state",state=="READY" ? std::string(p.status) : state);
       number("tare_frames",p.n);
       add("notch_state",p.notch.status);
       number("notch_gaps",p.notch.gaps);

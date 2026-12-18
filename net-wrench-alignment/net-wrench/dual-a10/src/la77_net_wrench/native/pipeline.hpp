@@ -58,6 +58,7 @@ class Pipeline {
  public:
   Pipeline(const YAML::Node &config, int side, double rate);
   bool process(const Sample &, const Pump &, Output &);
+  Vec<3> force_base(const Sample &, const Six &) const;
   void reset();
   void cancel(const char *reason);
   void set_rate(double rate);

@@ -1,13 +1,18 @@
 # 双腕净力按需服务
 
-适用范围为 ROS 2 Humble 的 `la77_net_wrench` 0.2.0 独立进程。客户端显式申请数据流。主程序在 CPU27 入口下常驻，仅在租约有效时读取共享内存。全程只读传感器，无泵阀、电机或 Rolling 写入。
+适用范围为 ROS 2 Humble 的 `la77_net_wrench` 0.2.0 独立进程。主程序在 CPU27 上常驻。[启动采零](README.md#启动采零)后以 2 Hz 检查数据源，仅在租约有效时连续解算净力。全程只读传感器，无泵阀、电机或 Rolling 写入。
 
-默认 `net_wrench` 使用 rclcpp，启动时一次性调用 Python 校验模型。详见 [500 Hz 运行和复测](CPP500.md)。
+默认 `net_wrench` 使用 rclcpp。Python 负责冷启动校验和后台采零，日常流式解算仍由 C++ 执行。详见 [500 Hz 运行和复测](CPP500.md)。
 
 ## 运行框图
 
 ```mermaid
 flowchart TD
+    Z[双 A10 profile 启动] --> T[等待唯一新鲜数据源]
+    T --> W[6 秒估计 零偏固定后间隔 1 秒 再复核 5 秒]
+    W -->|双腕通过| L
+    W -->|失败| T
+    L -->|换源 撤销旧租约| T
     C[客户端] -->|申请、续约、释放| L[按侧管理租约]
     L -->|第一份有效租约| S[从当前写入位置开始读取]
     L -->|所有租约结束| I[停采并释放共享内存]
@@ -27,6 +32,8 @@ flowchart TD
 
 ## 客户端接入
 
+`startup_zero=true` 时，采零完成前不开放 `acquire`。通过后诊断上报 `startup_zero=True`、`automatic_tare=True` 和本次估计窗口结束时间 `session_zero`。共享内存路径、inode、写入进程 PID 或创建时间变化后重新采零。8 N 贴合判断按有效净力工作。旧 RPZ 的独立资格检查要求 `automatic_tare=False`，启动采零档案不通过该项，不要把贴合消息用于替代这项检查。
+
 服务前缀为 `/la77_net_wrench`，接口包为 `la77_wrench_interfaces`。先订阅所需侧，再申请。观察数据使用共享话题，同侧客户端共享计算结果、频率和短窗零偏。租约只管理采集生命周期，不隔离话题访问。
 
 | 服务 | 请求 | 成功语义 |
@@ -36,9 +43,11 @@ flowchart TD
 | `release` · StreamLease | `lease_id` | 该侧最后一份租约释放后停算并清除短窗状态。另一侧可以继续 |
 | `confirm_unloaded` · ConfirmUnloaded | `lease_id`、单侧 `side`、`unloaded_and_static=true` | 短窗或 B/C/D 的参考开始采集。等待诊断 `tare_state=READY` 及新鲜净力后使用 |
 
-默认 `lease_ttl_ms=10000`，最多 64 份并发租约。客户端按返回时长的三分之一续约，未续约时用单调时钟自动回收。服务调用超时或 `accepted=false` 时停止使用本次数据并查看 `reason`。节点故障会撤销全部租约，处理源故障并重启节点后重新申请。
+默认 `lease_ttl_ms=10000`，最多 64 份并发租约。客户端按返回时长的三分之一续约，未续约时用单调时钟自动回收。服务调用超时或 `accepted=false` 时停止使用本次数据并查看 `reason`。数据源故障会撤销全部租约。启用启动采零时，服务恢复后重新申请即可。固定档案模式保持原故障处理逻辑。
 
 主话题 `/la77_net_wrench/{side}/external_wrench` 保持原坐标系、源时间、N 与 N·m、BEST_EFFORT 深度 8。同步查看同侧 `source_valid`、`coverage_supported` 和共享 `/la77_net_wrench/diagnostics`。只订阅、查看诊断或执行 `ros2 topic echo` 均不会启动采集。无租约时仍有低频状态和服务发现。
+
+[双臂贴合判断](CONTACT.md) 使用同侧 `/la77_net_wrench/{side}/force_base`。这条 `geometry_msgs/msg/Vector3Stamped` 只包含基座坐标系 `base_footprint` 下的三轴净力（N），使用与 `external_wrench` 相同的采样时间和同帧关节位置。净力服务约每 100 ms 复核订阅者，只有该侧有租约且有人订阅时才转换并发布。
 
 已加载安装环境且服务已启动时，以下示例客户端自动续约，Ctrl+C 时释放。客户端每 0.5 秒打印最新值，话题按节点配置发布。
 

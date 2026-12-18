@@ -1,0 +1,17 @@
+#!/bin/bash
+set -eo pipefail
+umask 077
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$root/.work/install/setup.bash"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
+export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+if [[ " $* " == *" --node "* ]]; then
+  export ROS_DOMAIN_ID=77 ROS_LOCALHOST_ONLY=0
+  if [[ -f "$HOME/.config/rt-control/ros-udp.xml" ]]; then
+    export FASTRTPS_DEFAULT_PROFILES_FILE="$HOME/.config/rt-control/ros-udp.xml"
+  fi
+else
+  unset FASTRTPS_DEFAULT_PROFILES_FILE FASTDDS_DEFAULT_PROFILES_FILE ROS_DISCOVERY_SERVER CYCLONEDDS_URI
+  export ROS_DOMAIN_ID=199 ROS_LOCALHOST_ONLY=1
+fi
+exec /usr/bin/python3 -Bu "$root/tools/view_wrench.py" "$@"

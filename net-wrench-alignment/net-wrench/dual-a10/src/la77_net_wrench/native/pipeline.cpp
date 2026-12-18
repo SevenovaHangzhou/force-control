@@ -21,6 +21,11 @@ Vec<3> rotate(const Vec<3> &a, const Vec<9> &r) {
   for (int i = 0; i < 3; ++i) b[i] = a[0]*r[i] + a[1]*r[3+i] + a[2]*r[6+i];
   return b;
 }
+Vec<3> to_parent(const Vec<9> &r, const Vec<3> &v) {
+  Vec<3> b;
+  for (int i = 0; i < 3; ++i) b[i] = r[3*i]*v[0] + r[3*i+1]*v[1] + r[3*i+2]*v[2];
+  return b;
+}
 double squared(const Features &x, const Features &y) {
   // Four independent accumulators allow vectorization without fast-math.
   Vec<4> sums{};
@@ -113,6 +118,21 @@ Pipeline::Pipeline(const YAML::Node &cfg, int side, double rate) {
   }
   set_rate(rate);
   reset();
+}
+
+// Inverse of the gravity transform, using this output's exact joint sample.
+Vec<3> Pipeline::force_base(const Sample &s, const Six &net) const {
+  auto f = to_parent(final_rotation, {net[0], net[1], net[2]});
+  for (auto it = rotations.rbegin(); it != rotations.rend(); ++it) {
+    const auto &r = *it;
+    // Only short_window bypasses predict() and its sin/cos cache.
+    const double c = local() ? std::cos(s.q[r.index]) : x[10+r.index];
+    const double sn = local() ? std::sin(s.q[r.index]) : x[3+r.index];
+    const auto outer = to_parent(r.outer, f), skew = to_parent(r.skew, f);
+    for (int j = 0; j < 3; ++j) f[j] = c*f[j] + (1-c)*outer[j] + sn*skew[j];
+    f = to_parent(r.origin, f);
+  }
+  return f;
 }
 
 void Pipeline::predict(const Sample &s, Six &load) {
