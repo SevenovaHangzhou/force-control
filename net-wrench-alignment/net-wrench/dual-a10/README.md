@@ -1,6 +1,12 @@
-# LA77 双臂净力 r6
+# LA77 双臂净力 r6 · 按需服务
 
-2026-12-14 归档。运行包名 la77_net_wrench，沿用 ROS 元数据版本 0.1.3。双 A10，静态重力补偿。仅发布观测数据，无运动控制权。
+**独立进程 0.2.0**　[运行框图、租约接口、净力算法冷切换与复测步骤](STREAMING.md)。首次申请开始采集，最后一份租约释放或过期后停采。旧订阅者需增加租约客户端。
+
+[修改 stream.json](stream.json) 的 `strategy` 可选 `profile`、`short_window`、`A`、`B`、`C`、`D`。重启独立净力服务生效。见 [ABCD 使用与验证](STREAMING.md#abcd)。
+
+[独立节点的 C++ 实现和 500 Hz 测试](CPP500.md) 随 `build.sh` 构建，`start-a10.sh` 默认使用它。
+
+运行包名 la77_net_wrench。下文介绍双 A10 的默认 profile 模式。仅发布观测数据，无运动控制权。
 
 [从净力到贴合的源码地图](../../README.md#source-map) · [导纳贴合接口](../../README.md#compatibility)
 
@@ -12,7 +18,7 @@
 
 从 Runtime-LOG 共享内存读取同步位置与两腕计数，按传感器样本计数去重。六轴原始值除以 10000，再扣除本会话零偏和工具载荷 [m g, (m c) × g]。g 在实时传感器系中计算。保留力和力矩方向，参考点为传感器原点。未补偿运动惯性，未自动更新零偏。
 
-- [读取与有效性](src/la77_net_wrench/la77_net_wrench/source.py) · [重力模型](src/la77_net_wrench/la77_net_wrench/compensation.py) · [C++ 计算](src/la77_net_wrench/native/compensation.cpp) · [ROS 2 发布](src/la77_net_wrench/la77_net_wrench/node.py)
+- [共享内存读取](src/la77_net_wrench/native/source.cpp) · [补偿与陷波](src/la77_net_wrench/native/pipeline.cpp) · [ROS 2 发布与租约](src/la77_net_wrench/native/node.cpp) · [模型校验](src/la77_net_wrench/la77_net_wrench/prepare_cpp.py)
 - /la77_net_wrench/{left,right}/external_wrench 使用 geometry_msgs/WrenchStamped，BEST_EFFORT，深度 8。参考系分别为 left_ft_sensor_link、right_ft_sensor_link，单位 N、N·m。
 - 检查同侧 source_valid、coverage_supported、时间戳及 /la77_net_wrench/diagnostics。覆盖标记表示接近拟合锚点，不能代表全部精度。两侧时效独立处理。下游不得重复扣除重力。
 

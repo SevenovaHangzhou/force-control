@@ -18,7 +18,9 @@ class Compensator:
         model_bytes = Path(model_path).read_bytes()
         if hashlib.sha256(model_bytes).hexdigest() != self.bundle['model_sha256']:
             raise ValueError('Frozen model does not match compensation bundle')
-        runtime_xml = Path(runtime_model_path).read_text()
+        runtime_bytes = Path(runtime_model_path).read_bytes()
+        self.runtime_model_sha256 = hashlib.sha256(runtime_bytes).hexdigest()
+        runtime_xml = runtime_bytes.decode()
         self.gravity, self.models = {}, {}
         for side, binding in self.bundle['sides'].items():
             frozen = SensorGravity(model_bytes.decode(), binding['sensor_frame'])
@@ -40,7 +42,7 @@ class Compensator:
                     or binding['joint_names'] != [f'{side}_joint{i}' for i in range(1, 8)]
                     or binding['raw_units_per_N_Nm'] != [10000.] * 6):
                     raise ValueError('Physical model requires the installed dual A10 wrist binding')
-                if hashlib.sha256(Path(runtime_model_path).read_bytes()).hexdigest() != self.bundle['model_sha256']:
+                if self.runtime_model_sha256 != self.bundle['model_sha256']:
                     raise ValueError('A10 model requires the calibrated production URDF')
                 anchors, alpha = np.empty((0, 17)), np.empty((0, 6))
                 scale = 1.

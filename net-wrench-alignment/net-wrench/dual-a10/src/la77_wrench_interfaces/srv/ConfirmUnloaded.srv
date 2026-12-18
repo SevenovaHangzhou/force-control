@@ -1,0 +1,7 @@
+string<=64 lease_id
+string<=5 side
+bool unloaded_and_static
+---
+# Accepted means collection started. Completion is reported via diagnostics.
+bool accepted
+string reason

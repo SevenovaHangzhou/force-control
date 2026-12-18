@@ -1,0 +1,11 @@
+# Random session UUID from client. Reuse only to retry the same acquisition.
+string<=64 client_id
+# left, right or both
+string<=5 side
+---
+bool accepted
+string reason
+string lease_id
+uint32 ttl_ms
+string strategy
+float64 publish_rate_hz

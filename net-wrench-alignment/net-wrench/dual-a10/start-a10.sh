@@ -17,6 +17,7 @@ print(source)
 PY
 )
 test -s "$source_path"
+stream_config=${LA77_STREAM_CONFIG:-"$release/stream.json"}
 exec /bin/bash "$release/start-cpu27.sh" "$runtime_model" \
     bundle:="$release/a10/compensation.json" model:="$release/a10/model.urdf" \
-    coverage:="$release/a10/coverage.json" params_file:="$release/a10/node.yaml"
+    coverage:="$release/a10/coverage.json" params_file:="$release/a10/node.yaml" stream_config:="$stream_config"

@@ -2,9 +2,11 @@
 from pathlib import Path
 import hashlib
 import os
+import signal
 import time
 import rclpy
 from rclpy.node import Node
+from rclpy.signals import SignalHandlerOptions
 from rclpy.executors import ExternalShutdownException
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from ament_index_python.packages import get_package_share_directory
@@ -12,11 +14,13 @@ from geometry_msgs.msg import WrenchStamped
 from std_msgs.msg import Bool
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from .compensation import Compensator
-from .source import WristSource
+from .abcd import ABCD
+from .processing import configure
+from .service import StreamServices
 from .coverage import TrainingSupport
 
 
-class NetWrenchNode(Node):
+class NetWrenchNode(StreamServices, Node):
     def __init__(self):
         super().__init__('la77_net_wrench')
         share = Path(get_package_share_directory('la77_net_wrench'))
@@ -25,7 +29,7 @@ class NetWrenchNode(Node):
                         runtime_urdf_path='', shm_directory='/dev/shm', shm_segment='',
                         source_domain=int(os.environ.get('ROS_DOMAIN_ID', '0')), source_max_age_s=.2,
                         expected_slaves=27, poll_period_s=.002, publish_auxiliary=False,
-                        compute_backend='native')
+                        compute_backend='native', stream_config='', publish_rate_hz=0.0, lease_ttl_ms=10000)
         for key, value in defaults.items():
             self.declare_parameter(key, value)
         get = lambda name: self.get_parameter(name).value
@@ -38,6 +42,8 @@ class NetWrenchNode(Node):
         xml = Path(get('runtime_urdf_path')).read_text().strip()
         self.runtime_digest = hashlib.sha256(xml.encode()).hexdigest()
         self.training_support = TrainingSupport(get('coverage_path'), self.compensator, get('bundle_path'))
+        self.pipelines, self.pump, pump_topic = configure(
+            self.compensator, get('stream_config'), get('publish_rate_hz'))
         qos = QoSProfile(depth=8, reliability=ReliabilityPolicy.BEST_EFFORT, history=HistoryPolicy.KEEP_LAST)
         self.pubs, self.valid_pubs, self.wrench_messages = {}, {}, {}
         self.valid = {side: False for side in self.compensator.bundle['sides']}
@@ -59,48 +65,84 @@ class NetWrenchNode(Node):
             self.source_valid_pubs[side] = self.create_publisher(Bool, f'~/{side}/source_valid', 1)
             self.coverage_pubs[side] = self.create_publisher(Bool, f'~/{side}/coverage_supported', 1)
         self.diagnostics = self.create_publisher(DiagnosticArray, '~/diagnostics', 4)
-        # DDS registration and executor startup can exceed the age limit. The
-        # first acquisition callback establishes the live cursor, exactly once.
         self.source = None
         self.cpu_start = time.process_time_ns()
         self.interval_start = time.monotonic_ns()
         self.max_poll_ns = self.max_poll_cycles = 0
+        self.poll_period_ns = round(get('poll_period_s') * 1e9)
+        if self.poll_period_ns < 1:
+            raise ValueError('poll_period_s is shorter than one nanosecond')
+        self.previous_poll_ns = None
+        self.poll_overruns = self.missed_polls = self.max_gap_ns = 0
+        self.max_net_age_ns = dict.fromkeys(self.valid, 0)
         self.source_parameters = dict(domain=get('source_domain'), directory=get('shm_directory'),
                                       segment=get('shm_segment'), age_s=get('source_max_age_s'),
                                       expected_slaves=get('expected_slaves'))
         self.poll_timer = self.create_timer(get('poll_period_s'), self.poll)
         self.health_timer = self.create_timer(.1, self.publish_validity)
         self.diag_timer = self.create_timer(1., self.publish_diagnostics)
-        self.get_logger().info('Static tool compensation; backend=' + get('compute_backend') +
-                               '; source attaches on first acquisition')
+        self.setup_stream(get('lease_ttl_ms'), pump_topic)
+        self.get_logger().info('Waiting for stream leases')
 
     def poll(self):
+        self.expire_leases()
+        if not self.active:
+            return
         started = time.monotonic_ns()
+        if self.previous_poll_ns is not None:
+            gap = started - self.previous_poll_ns
+            self.max_gap_ns = max(self.max_gap_ns, gap)
+            self.missed_polls += max(0, gap // self.poll_period_ns - 1)
+        self.previous_poll_ns = started
         try:
-            if self.source is None:
-                self.source = WristSource(self.compensator, **self.source_parameters)
             batch, samples = self.source.read()
             self.max_poll_cycles = max(self.max_poll_cycles, len(batch.seqs))
             for side, rows in samples.items():
-                self.valid[side] = rows['valid']
+                if side not in self.active:
+                    continue
+                pipe = self.pipelines[side]
+                if not rows['valid']:
+                    if self.latest_positions[side] is not None:
+                        pipe.reset()
+                    self.valid[side] = False
+                    self.latest_positions[side] = self.coverage_status[side] = None
+                    continue
                 if not len(rows['stamp_ns']):
                     continue
-                net, raw, load = self.compensator.compensate_rows(side, rows)
+                # A second side may join while its peer has queued records.
+                if rows['stamp_ns'][0] < self.started_ns[side]:
+                    idx = int(rows['stamp_ns'].searchsorted(self.started_ns[side]))
+                    if idx == len(rows['stamp_ns']):
+                        continue
+                    for key in ('stamp_ns', 'raw_counts', 'joints', 'velocities', 'counters'):
+                        rows[key] = rows[key][idx:]
+                    rows['positions'] = {key: q[idx:] for key, q in rows['positions'].items()}
                 self.latest_positions[side] = (int(rows['stamp_ns'][-1]), rows['positions'])
-                for index, stamp in enumerate(rows['stamp_ns']):
-                    self.publish_wrench(side, 'external_wrench', stamp, net[index])
+                for stamp, net, counts, load in pipe.process(rows, self.pump):
+                    if time.monotonic_ns() >= self.leases.next_expiry:
+                        self.expire_leases()
+                        if side not in self.active:
+                            break
+                    age = time.time_ns() - stamp
+                    if not 0 <= age <= self.source_parameters['age_s'] * 1e9:
+                        raise RuntimeError('NET_SAMPLE_EXPIRED:' + side)
+                    self.max_net_age_ns[side] = max(self.max_net_age_ns[side], age)
+                    self.publish_wrench(side, 'external_wrench', stamp, net)
                     if self.auxiliary:
-                        self.publish_wrench(side, 'raw_wrench', stamp, raw[index])
-                        self.publish_wrench(side, 'predicted_load', stamp, load[index])
-                self.count[side] += len(rows['stamp_ns'])
-            self.last_error = '' if all(self.valid.values()) else 'Waiting for fresh wrist samples'
-            self.max_poll_ns = max(self.max_poll_ns, time.monotonic_ns() - started)
+                        self.publish_wrench(side, 'raw_wrench', stamp, counts / pipe.units)
+                        self.publish_wrench(side, 'predicted_load', stamp, load)
+                    self.count[side] += 1
+                self.valid[side] = side in self.active and pipe.strategy.ready
+            self.last_error = 'Waiting for fresh wrist samples'
+            elapsed = time.monotonic_ns() - started
+            self.max_poll_ns = max(self.max_poll_ns, elapsed)
+            self.poll_overruns += int(elapsed > self.poll_period_ns)
         except Exception as exc:
             self.faulted = True
             self.last_error = str(exc)
             self.valid = dict.fromkeys(self.valid, False)
-            self.poll_timer.cancel()
-            self.publish_validity()
+            self.leases.clear()
+            self.reconcile()
             self.publish_diagnostics()
             self.get_logger().error('Input fault; wrench publishing stopped. ' + self.last_error)
 
@@ -123,15 +165,25 @@ class NetWrenchNode(Node):
             latest = self.latest_positions[side]
             if self.valid[side] and latest is not None:
                 stamp, batch_positions = latest
-                positions = {name: values[-1:] for name, values in batch_positions.items()}
-                gravity = self.compensator.gravity[side].gravity(positions)[0]
-                q = [positions[name][0] for name in self.compensator.bundle['sides'][side]['joint_names']]
-                self.coverage_status[side] = dict(self.training_support.assess(side, gravity, q), source_stamp_ns=stamp)
+                strategy = self.pipelines[side].strategy
+                if isinstance(strategy, ABCD):
+                    # r6 coverage anchors are unrelated to these observation candidates.
+                    self.coverage_status[side] = dict(coverage_supported=False, source_stamp_ns=stamp)
+                elif strategy.name == 'short_window':
+                    self.coverage_status[side] = dict(coverage_supported=True, source_stamp_ns=stamp)
+                else:
+                    self.assess_profile(side, stamp, batch_positions)
             supported = bool(self.valid[side] and self.coverage_status[side] is not None
                              and self.coverage_status[side]['coverage_supported'])
             publisher.publish(Bool(data=bool(self.valid[side])))
             self.source_valid_pubs[side].publish(Bool(data=bool(self.valid[side])))
             self.coverage_pubs[side].publish(Bool(data=supported))
+
+    def assess_profile(self, side, stamp, batch_positions):
+        positions = {name: values[-1:] for name, values in batch_positions.items()}
+        gravity = self.compensator.gravity[side].gravity(positions)[0]
+        q = [positions[name][0] for name in self.compensator.bundle['sides'][side]['joint_names']]
+        self.coverage_status[side] = dict(self.training_support.assess(side, gravity, q), source_stamp_ns=stamp)
 
     def publish_diagnostics(self):
         now, cpu = time.monotonic_ns(), time.process_time_ns()
@@ -140,26 +192,54 @@ class NetWrenchNode(Node):
         message = DiagnosticArray()
         message.header.stamp = self.get_clock().now().to_msg()
         for side in self.valid:
+            pipe = self.pipelines[side]
+            strategy = pipe.strategy
+            local = strategy.name == 'short_window'
+            candidate = isinstance(strategy, ABCD)
             status = DiagnosticStatus()
             status.name, status.hardware_id = self.get_fully_qualified_name()+'/'+side, self.compensator.bundle['sides'][side]['sensor_serial']
             support = self.coverage_status[side]
             supported = bool(support is not None and support['coverage_supported'])
             status.level = (DiagnosticStatus.OK if supported else DiagnosticStatus.WARN) if self.valid[side] else DiagnosticStatus.ERROR if self.faulted else DiagnosticStatus.WARN
-            status.message = ('Source healthy; within empirical training support; accuracy not certified' if supported
-                              else 'Source healthy; outside empirical training support or assessment pending') if self.valid[side] else self.last_error
+            if self.faulted:
+                status.message = self.last_error
+            elif side not in self.active:
+                status.message = 'IDLE'
+            elif not strategy.ready:
+                status.message = strategy.status
+            elif candidate and self.valid[side]:
+                status.message = 'ABCD_OBSERVATION_ONLY'
+            elif not self.valid[side]:
+                status.message = 'WAITING_FOR_SAMPLES'
+            else:
+                status.message = 'STREAMING' if supported else 'COVERAGE_PENDING_OR_OUTSIDE'
             values = dict(published=self.count[side], ring_gaps=self.source.gaps if self.source else 0,
                                    process_cpu_pct=cpu_pct, max_poll_us=self.max_poll_ns / 1000.,
                                    max_poll_cycles=self.max_poll_cycles,
+                                   max_poll_gap_us=self.max_gap_ns/1000., missed_poll_periods=self.missed_polls,
+                                   poll_overruns=self.poll_overruns, max_net_age_ms=self.max_net_age_ns[side]/1e6,
                                    writer_pid=self.source.reader.writer_pid if self.source else 0,
                                    source_cycles=self.source.total_cycles if self.source else 0,
                                    source_valid=self.valid[side], static_only=True, automatic_tare=False,
                                    coverage_supported=bool(self.valid[side] and supported), force_error_guaranteed=False)
             binding = self.compensator.bundle['sides'][side]
-            values.update(bias_owner='r6', runtime_model_sha256=self.runtime_digest,
+            values.update(active_leases=self.leases.count(side), strategy=strategy.name,
+                          processed=pipe.processed, publish_rate_hz=pipe.clock.hz,
+                          tare_state=strategy.status, tare_frames=getattr(strategy, 'n', 0),
+                          notch_state=pipe.bank.status if pipe.bank else 'DISABLED',
+                          notch_gaps=pipe.bank.gaps if pipe.bank else 0,
+                          notch_frequencies_hz=pipe.bank.frequencies_hz if pipe.bank else (),
+                          pump_on=self.pump.at(time.time_ns()) if self.pump else 'UNCONFIGURED',
+                          bias_owner='short_window' if local else 'r6', runtime_model_sha256=self.runtime_digest,
                           model_kind=binding['model']['kind'], tool_version=binding.get('tool_version', ''),
                           mass_kg=self.compensator.models[side]['mass'],
                           calibration_id=self.compensator.bundle.get('assembly_id', ''),
-                          session_zero=self.compensator.bundle.get('session_zero', {}).get('window_last_ns', ''))
+                          session_zero=(strategy.zero_ns or '') if local else self.compensator.bundle.get('session_zero', {}).get('window_last_ns', ''))
+            if candidate:
+                values.update(bias_owner='ABCD', model_kind=strategy.name,
+                              calibration_id=strategy.version, session_zero=strategy.zero_ns or '',
+                              reference_stamp_ns=strategy.zero_ns or '', observation_only=True)
+                values.pop('mass_kg')
             if support is not None:
                 values.update(support)
                 values['coverage_supported'] = bool(self.valid[side] and supported)
@@ -167,6 +247,8 @@ class NetWrenchNode(Node):
                 status.values.append(KeyValue(key=key, value=str(value)))
             message.status.append(status)
         self.diagnostics.publish(message)
+        self.max_gap_ns = 0
+        self.max_net_age_ns = dict.fromkeys(self.valid, 0)
         self.max_poll_ns = self.max_poll_cycles = 0
 
     def destroy_node(self):
@@ -179,11 +261,25 @@ class NetWrenchNode(Node):
 
 
 def main(args=None):
-    rclpy.init(args=args)
+    # ros2 launch may forward a second signal while shutting down the group.
+    stopping = False
+
+    def stop(signum, frame):
+        nonlocal stopping
+        stopping = True
+
+    rclpy.init(args=args, signal_handler_options=SignalHandlerOptions.NO)
+    previous = {sig: signal.signal(sig, stop) for sig in (signal.SIGINT, signal.SIGTERM)}
     node = None
     try:
         node = NetWrenchNode()
-        rclpy.spin(node)
+        executor = rclpy.executors.SingleThreadedExecutor()
+        executor.add_node(node)
+        try:
+            while not stopping and rclpy.ok():
+                executor.spin_once(timeout_sec=.1)
+        finally:
+            executor.shutdown()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
@@ -191,3 +287,5 @@ def main(args=None):
             node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)

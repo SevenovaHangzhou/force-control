@@ -54,6 +54,7 @@ class WristSource:
                                        for name in compensator.gravity[side].names}
                                  for side in compensator.bundle['sides']}
         self.joint_columns = {}
+        self.velocity_columns = {}
         self.wrist_columns = {}
         for side, binding in compensator.bundle['sides'].items():
             prefix = binding['sensor_name'] + '/'
@@ -62,6 +63,8 @@ class WristSource:
                 self.index[f'ethercat_slave_{binding["ring_position"]}/al_state'])
             self.joint_columns[side] = np.array(
                 [self.position_columns[side][name] for name in binding['joint_names']], dtype=np.intp)
+            self.velocity_columns[side] = np.array(
+                [self.index[name + '/velocity'] for name in binding['joint_names']], dtype=np.intp)
             self.raw_columns[side] = np.array(self.raw_columns[side], dtype=np.intp)
         self.last_seq, self.last_stamp = None, None
         self.counter = {side: None for side in compensator.bundle['sides']}
@@ -123,6 +126,8 @@ class WristSource:
             healthy = last is not None and 0 <= (now_ns - last) / 1e9 <= self.age_s
             output[side] = dict(valid=healthy, reason='' if healthy else 'No fresh independent wrist sample',
                                 stamp_ns=np.asarray([stamps[i] for i in indices], dtype=np.int64),
+                                counters=selected[:, counter_col] if indices else np.empty(0),
+                                velocities=selected.take(self.velocity_columns[side], axis=1) if indices else np.empty((0, 7)),
                                 raw_counts=selected.take(self.raw_columns[side], axis=1) if indices else np.empty((0, 6)),
                                 joints=selected.take(self.joint_columns[side], axis=1) if indices else np.empty((0, 7)),
                                 positions={name: selected[:, col] for name, col in self.position_columns[side].items()} if indices else {})

@@ -7,5 +7,5 @@ if ! command -v colcon >/dev/null 2>&1; then
 fi
 build_root=${LA77_BUILD_ROOT:-/tmp/la77-net-wrench-r5-build}
 colcon --log-base "${build_root}/log" build --base-paths "${root}/src" \
-  --build-base "${build_root}/build" --install-base "${build_root}/install" --packages-select la77_net_wrench
+  --build-base "${build_root}/build" --install-base "${build_root}/install" --packages-up-to la77_net_wrench
 echo "source ${build_root}/install/setup.bash"

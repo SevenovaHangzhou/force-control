@@ -1,0 +1,5 @@
+string<=64 lease_id
+---
+bool accepted
+string reason
+uint32 ttl_ms

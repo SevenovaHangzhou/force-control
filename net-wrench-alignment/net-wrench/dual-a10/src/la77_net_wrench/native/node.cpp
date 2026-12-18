@@ -1,0 +1,448 @@
+#include "source.hpp"
+#include <ament_index_cpp/get_package_share_directory.hpp>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
+#include <geometry_msgs/msg/wrench_stamped.hpp>
+#include <la77_wrench_interfaces/srv/acquire_stream.hpp>
+#include <la77_wrench_interfaces/srv/confirm_unloaded.hpp>
+#include <la77_wrench_interfaces/srv/stream_lease.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/bool.hpp>
+#include <yaml-cpp/yaml.h>
+#include <sys/random.h>
+#include <csignal>
+#include <cmath>
+#include <map>
+
+namespace la77 {
+using namespace std::chrono_literals;
+using namespace la77_wrench_interfaces::srv;
+using Wrench = geometry_msgs::msg::WrenchStamped;
+using Bool = std_msgs::msg::Bool;
+using Diagnostics = diagnostic_msgs::msg::DiagnosticArray;
+using Status = diagnostic_msgs::msg::DiagnosticStatus;
+using ParamsResult = rcl_interfaces::msg::SetParametersResult;
+YAML::Node prepare(std::array<std::string,5> paths);
+
+namespace {
+volatile std::sig_atomic_t stop = 0;
+void quit(int) { stop = 1; }
+Ns mono() { return clock_ns(CLOCK_MONOTONIC); }
+Ns seconds(double x) {
+  check(std::isfinite(x) && x >= 1e-9 && x < double(INT64_MAX)/1e9, "Invalid time parameter");
+  return std::llround(x*1e9);
+}
+const char *sides[] = {"left","right"};
+int mask(const std::string &s) {
+  return s=="left" ? 1 : s=="right" ? 2 : s=="both" ? 3 : 0;
+}
+std::string token() {
+  unsigned char b[16];
+  check(getrandom(b,sizeof(b),0)==sizeof(b), "Lease token unavailable");
+  std::string out;
+  const char hex[] = "0123456789abcdef";
+  for (auto byte : b) { out += hex[byte >> 4]; out += hex[byte & 15]; }
+  return out;
+}
+Bool flag(bool b) { Bool v; v.data=b; return v; }
+const char *boolean(bool b) { return b ? "True" : "False"; }
+struct Lease { std::string client; int mask; Ns expiry; };
+struct Arm {
+  std::unique_ptr<Pipeline> pipe;
+  std::string owner;
+  int leases{};
+  Ns since{}, stamp{}, max_age{};
+  bool valid{};
+  uint64_t published{};
+  rclcpp::Publisher<Wrench>::SharedPtr net, raw, load;
+  rclcpp::Publisher<Bool>::SharedPtr valid_pub, source_pub, coverage_pub;
+  Wrench message;
+  Support support{};
+  void send(const rclcpp::Publisher<Wrench>::SharedPtr &pub, const Six &v) {
+    auto &w = message.wrench;
+    w.force.x=v[0]; w.force.y=v[1]; w.force.z=v[2];
+    w.torque.x=v[3]; w.torque.y=v[4]; w.torque.z=v[5];
+    pub->publish(message);
+  }
+  void clear() {
+    owner.clear();
+    stamp = 0;
+    valid = false;
+    support = {};
+    pipe->reset();
+  }
+};
+}  // namespace
+
+class Node final : public rclcpp::Node {
+  std::array<Arm,2> arms;
+  SourceConfig source_cfg;
+  std::unique_ptr<Source> source;
+  std::map<std::string,Lease> leases;
+  Ns expiry{INT64_MAX}, ttl{}, period{}, previous{}, max_poll{}, max_gap{};
+  Ns cpu{}, interval{};
+  uint64_t missed{}, overruns{};
+  size_t max_cycles{};
+  double rate{};
+  Pump pump;
+  std::string runtime, calibration, session, fault;
+  rclcpp::TimerBase::SharedPtr timer, health, diagnostic;
+  rclcpp::Subscription<Bool>::SharedPtr feedback;
+  rclcpp::Publisher<Diagnostics>::SharedPtr diag;
+  rclcpp::Service<AcquireStream>::SharedPtr acquire;
+  rclcpp::Service<StreamLease>::SharedPtr renew, release;
+  rclcpp::Service<ConfirmUnloaded>::SharedPtr confirm;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr callback;
+
+ public:
+  Node() : rclcpp::Node("la77_net_wrench") {
+    const auto root = ament_index_cpp::get_package_share_directory("la77_net_wrench")+"/config/";
+    auto str = [&](const char *key, const std::string &v="") {
+      return declare_parameter<std::string>(key,v);
+    };
+    source_cfg.directory = str("shm_directory","/dev/shm");
+    source_cfg.segment = str("shm_segment");
+    const char *env = std::getenv("ROS_DOMAIN_ID");
+    source_cfg.domain = declare_parameter<int64_t>("source_domain",env ? std::stoll(env) : 0);
+    source_cfg.slaves = declare_parameter<int64_t>("expected_slaves",27);
+    source_cfg.max_age = seconds(declare_parameter<double>("source_max_age_s",.2));
+    period = seconds(declare_parameter<double>("poll_period_s",.001));
+    rate = declare_parameter<double>("publish_rate_hz",0.);
+    auto ttl_ms = declare_parameter<int64_t>("lease_ttl_ms",10000);
+    check(ttl_ms>0 && ttl_ms<=UINT32_MAX && source_cfg.slaves>0, "Invalid TTL or slave count");
+    ttl = ttl_ms*1000000;
+    bool aux = declare_parameter<bool>("publish_auxiliary",false);
+    check(str("compute_backend","native")=="native", "Use net_wrench_python for NumPy");
+    const auto cfg = prepare({str("bundle_path",root+"compensation.json"),str("model_path",root+"model.urdf"),
+                              str("runtime_urdf_path"),str("coverage_path",root+"coverage.json"),str("stream_config")});
+    runtime = cfg["runtime"].as<std::string>();
+    calibration = cfg["calibration"].as<std::string>();
+    session = cfg["session"].as<std::string>();
+    pump.timeout = cfg["timeout"].as<Ns>();
+    std::string topic = cfg["pump_topic"].as<std::string>();
+    if (!topic.empty()) {
+      feedback = create_subscription<Bool>(topic,1,[this](Bool::ConstSharedPtr v) {
+        pump.update(clock_ns(), count_publishers(feedback->get_topic_name())==1 ? int(v->data) : -1);
+      });
+    }
+    for (int i=0; i<2; ++i) {
+      Arm &a = arms[i];
+      a.pipe = std::make_unique<Pipeline>(cfg,i,rate);
+      a.message.header.frame_id = a.pipe->frame;
+      std::string base = std::string("~/")+sides[i]+"/";
+      auto qos = rclcpp::QoS(8).best_effort();
+      a.net = create_publisher<Wrench>(base+"external_wrench",qos);
+      if (aux) {
+        a.raw = create_publisher<Wrench>(base+"raw_wrench",qos);
+        a.load = create_publisher<Wrench>(base+"predicted_load",qos);
+      }
+      a.valid_pub = create_publisher<Bool>(base+"valid",1);
+      a.source_pub = create_publisher<Bool>(base+"source_valid",1);
+      a.coverage_pub = create_publisher<Bool>(base+"coverage_supported",1);
+    }
+    diag = create_publisher<Diagnostics>("~/diagnostics",4);
+    timer = create_wall_timer(std::chrono::nanoseconds(period),[this]{poll();});
+    timer->cancel();
+    health = create_wall_timer(100ms,[this]{expire(); validity();});
+    diagnostic = create_wall_timer(1s,[this]{diagnose();});
+    acquire = create_service<AcquireStream>("~/acquire",
+      [this](AcquireStream::Request::SharedPtr req, AcquireStream::Response::SharedPtr out) {
+        expire();
+        if (!fault.empty()) { out->reason=fault; return; }
+        try {
+          int m = mask(req->side);
+          check(m && req->client_id.find_first_not_of(" \t\r\n\v\f")!=std::string::npos &&
+                req->client_id.size()<=64, "INVALID_CLIENT_OR_SIDE");
+          std::string key;
+          for (const auto &[id,entry] : leases) {
+            if (entry.client != req->client_id) continue;
+            check(m==entry.mask, "CLIENT_SIDE_CONFLICT");
+            key=id;
+          }
+          if (key.empty()) {
+            check(leases.size()<64, "TOO_MANY_LEASES");
+            key = token();
+            check(!leases.count(key), "Lease token collision");
+          }
+          if (!source) {
+            try { source = Source::open(source_cfg,*arms[0].pipe,*arms[1].pipe); }
+            catch (const std::exception &e) {
+              out->reason=std::string("SOURCE_UNAVAILABLE: ")+e.what();
+              return;
+            }
+            timer->reset();
+          }
+          leases[key] = {req->client_id,m,mono()+ttl};
+          reconcile();
+          out->lease_id=key;
+          out->accepted=true;
+          out->reason="ACQUIRED";
+          out->ttl_ms=ttl/1000000;
+          out->strategy=arms[0].pipe->name;
+          out->publish_rate_hz=rate;
+        } catch (const std::exception &e) { out->reason=e.what(); }
+      });
+    auto manage = [this](bool remove) {
+      return [this,remove](StreamLease::Request::SharedPtr req, StreamLease::Response::SharedPtr out) {
+        expire();
+        auto it=leases.find(req->lease_id);
+        if (it==leases.end()) { out->reason="LEASE_UNKNOWN_OR_EXPIRED"; return; }
+        if (remove) leases.erase(it);
+        else { it->second.expiry=mono()+ttl; out->ttl_ms=ttl/1000000; }
+        reconcile();
+        out->accepted=true;
+        out->reason=remove ? "RELEASED" : "RENEWED";
+      };
+    };
+    renew=create_service<StreamLease>("~/renew",manage(false));
+    release=create_service<StreamLease>("~/release",manage(true));
+    confirm=create_service<ConfirmUnloaded>("~/confirm_unloaded",
+      [this](ConfirmUnloaded::Request::SharedPtr req, ConfirmUnloaded::Response::SharedPtr out) {
+        expire();
+        auto it=leases.find(req->lease_id);
+        int m=mask(req->side);
+        if (it==leases.end() || (m!=1 && m!=2) || !(it->second.mask&m) || !req->unloaded_and_static) {
+          out->reason="ACTIVE_SIDE_AND_UNLOADED_CONFIRMATION_REQUIRED";
+          return;
+        }
+        auto &a=arms[m-1];
+        if (a.pipe->absolute()) out->reason="STRATEGY_HAS_NO_TARE";
+        else if (!a.pipe->confirm(clock_ns(),pump)) out->reason="ALREADY_READY_OR_COLLECTING_OR_PUMP_UNKNOWN";
+        else {
+          a.owner=req->lease_id;
+          out->accepted=true;
+          out->reason="COLLECTING";
+        }
+      });
+    callback=add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter> &params) {
+      ParamsResult r;
+      double next=rate;
+      for (const auto &p : params) {
+        if (p.get_name()!="publish_rate_hz" || p.get_type()!=rclcpp::ParameterType::PARAMETER_DOUBLE) {
+          r.reason="Startup parameters only except publish_rate_hz";
+          return r;
+        }
+        next=p.as_double();
+        if (next<0 || !std::isfinite(next) || (next && !std::isfinite(1e9/next))) {
+          r.reason="Use a finite nonnegative rate";
+          return r;
+        }
+      }
+      if (rate!=next) for (auto &a : arms) a.pipe->set_rate(next);
+      rate=next;
+      r.successful=true;
+      return r;
+    });
+    interval=mono();
+    cpu=clock_ns(CLOCK_PROCESS_CPUTIME_ID);
+    RCLCPP_INFO(get_logger(),"C++ dual wrist, strategy=%s, waiting for leases",arms[0].pipe->name.c_str());
+  }
+  void shutdown_stream() {
+    leases.clear();
+    reconcile();
+    validity();
+  }
+ private:
+  void reconcile() {
+    expiry=INT64_MAX;
+    int count[2]{};
+    for (const auto &p : leases) {
+      expiry=std::min(expiry,p.second.expiry);
+      for (int i=0; i<2; ++i) count[i] += bool(p.second.mask & (1<<i));
+    }
+    bool changed=false;
+    for (int i=0; i<2; ++i) {
+      auto &a=arms[i];
+      if (!a.owner.empty() && !leases.count(a.owner)) {
+        if (a.pipe->collecting) a.pipe->cancel("CONFIRMING_CLIENT_GONE");
+        a.owner.clear();
+      }
+      if (bool(a.leases)!=bool(count[i])) {
+        changed=true;
+        a.clear();
+        a.since=clock_ns();
+      }
+      a.leases=count[i];
+    }
+    if (leases.empty()) {
+      timer->cancel();
+      source.reset();
+      previous=0;
+    }
+    if (changed) validity();
+  }
+  void expire() {
+    auto now=mono();
+    if (now<expiry) return;
+    for (auto it=leases.begin(); it!=leases.end();) {
+      if (now>=it->second.expiry) it=leases.erase(it);
+      else ++it;
+    }
+    reconcile();
+  }
+  void poll() {
+    expire();
+    if (!source) return;
+    Ns begin=mono();
+    if (previous) {
+      Ns gap=begin-previous;
+      max_gap=std::max(max_gap,gap);
+      if (gap/period>=2) missed+=gap/period-1;
+    }
+    previous=begin;
+    try {
+      max_cycles=std::max(max_cycles,source->read());
+      for (int i=0; i<2; ++i) {
+        auto &a=arms[i];
+        if (!a.leases) continue;
+        if (!source->healthy(i,clock_ns())) {
+          if (a.stamp) a.clear();
+          continue;
+        }
+        for (size_t j=0; j<source->size[i]; ++j) {
+          if (mono()>=expiry) {
+            expire();
+            if (!source) return;
+            if (!a.leases) break;
+          }
+          const auto &s=source->samples[i][j];
+          if (s.stamp<a.since) continue;
+          Output o;
+          a.stamp=s.stamp;
+          bool publish=a.pipe->process(s,pump,o);
+          a.valid=a.pipe->ready;
+          if (!publish) continue;
+          Ns age=clock_ns()-s.stamp;
+          check(age>=0 && age<=source_cfg.max_age, "NET_SAMPLE_EXPIRED");
+          if (mono()>=expiry) {
+            expire();
+            if (!source) return;
+            if (!a.leases) break;
+          }
+          a.max_age=std::max(a.max_age,age);
+          a.message.header.stamp=rclcpp::Time(s.stamp);
+          a.send(a.net,o.net);
+          if (a.raw) { a.send(a.raw,o.raw); a.send(a.load,o.load); }
+          ++a.published;
+        }
+      }
+      auto elapsed=mono()-begin;
+      max_poll=std::max(max_poll,elapsed);
+      overruns+=elapsed>period;
+    } catch (const std::exception &e) {
+      fault=e.what();
+      shutdown_stream();
+      diagnose();
+      RCLCPP_ERROR(get_logger(),"Wrench stopped: %s",fault.c_str());
+    }
+  }
+  void validity() {
+    for (auto &a : arms) {
+      a.support=a.valid ? a.pipe->assess() : Support{};
+      a.valid_pub->publish(flag(a.valid));
+      a.source_pub->publish(flag(a.valid));
+      a.coverage_pub->publish(flag(a.valid && a.support.supported));
+    }
+  }
+  void diagnose() {
+    Ns t=mono(), c=clock_ns(CLOCK_PROCESS_CPUTIME_ID);
+    double pct=100.*(c-cpu)/std::max<Ns>(1,t-interval);
+    cpu=c;
+    interval=t;
+    Diagnostics msg;
+    msg.header.stamp=now();
+    for (int i=0; i<2; ++i) {
+      auto &a=arms[i];
+      auto &p=*a.pipe;
+      Status d;
+      d.name=std::string(get_fully_qualified_name())+"/"+sides[i];
+      d.hardware_id=p.serial;
+      bool ok=a.valid && a.support.supported;
+      d.level=!fault.empty() ? Status::ERROR : ok ? Status::OK : Status::WARN;
+      if (!fault.empty()) d.message=fault;
+      else if (!a.leases) d.message="IDLE";
+      else if (!p.ready) d.message=p.status;
+      else if (!a.valid) d.message="WAITING_FOR_SAMPLES";
+      else if (p.candidate()) d.message="ABCD_OBSERVATION_ONLY";
+      else d.message=ok ? "STREAMING" : "COVERAGE_PENDING_OR_OUTSIDE";
+      auto add=[&](const char *k,const std::string &v) {
+        diagnostic_msgs::msg::KeyValue kv;
+        kv.key=k;
+        kv.value=v;
+        d.values.push_back(std::move(kv));
+      };
+      auto number=[&](const char *k,auto v) { add(k,std::to_string(v)); };
+      add("backend","rclcpp");
+      number("published",a.published);
+      number("processed",p.processed);
+      number("ring_gaps",source ? source->gaps : 0);
+      number("process_cpu_pct",pct);
+      number("max_poll_us",max_poll/1000.);
+      number("max_poll_cycles",max_cycles);
+      number("max_poll_gap_us",max_gap/1000.);
+      number("missed_poll_periods",missed);
+      number("poll_overruns",overruns);
+      number("max_net_age_ms",a.max_age/1e6);
+      number("writer_pid",source ? source->pid : 0);
+      number("source_cycles",source ? source->cycles : 0);
+      add("source_valid",boolean(a.valid));
+      add("static_only","True");
+      add("automatic_tare","False");
+      add("coverage_supported",boolean(ok));
+      add("force_error_guaranteed","False");
+      number("active_leases",a.leases);
+      add("strategy",p.name);
+      number("publish_rate_hz",rate);
+      add("tare_state",p.status);
+      number("tare_frames",p.n);
+      add("notch_state",p.notch.status);
+      number("notch_gaps",p.notch.gaps);
+      add("notch_frequencies_hz",p.notch.frequencies);
+      int on=pump.at(clock_ns());
+      add("pump_on",!feedback ? "UNCONFIGURED" : on<0 ? "None" : boolean(on));
+      add("bias_owner",p.candidate() ? "ABCD" : p.local() ? "short_window" : "r6");
+      add("runtime_model_sha256",runtime);
+      add("model_kind",p.candidate() ? p.name : p.kind);
+      add("tool_version",p.tool);
+      add("calibration_id",calibration);
+      std::string zero=p.zero ? std::to_string(p.zero) : "";
+      add("session_zero",p.name=="profile" ? session : zero);
+      if (p.candidate()) {
+        add("observation_only","True");
+        add("reference_stamp_ns",zero);
+      } else number("mass_kg",p.mass);
+      if (a.valid) {
+        number("source_stamp_ns",a.stamp);
+        if (p.name=="profile") {
+          number("feature_distance",a.support.distance);
+          number("joint_max_distance_rad",a.support.max_joint);
+          number("feature_radius",a.support.radius);
+          number("joint_radius_rad",a.support.joint_radius);
+        }
+      }
+      msg.status.push_back(std::move(d));
+      a.max_age=0;
+    }
+    diag->publish(msg);
+    max_poll=max_gap=max_cycles=0;
+  }
+};
+}  // namespace la77
+
+int main(int argc, char **argv) {
+  rclcpp::init(argc,argv,rclcpp::InitOptions(),rclcpp::SignalHandlerOptions::None);
+  std::signal(SIGINT,la77::quit);
+  std::signal(SIGTERM,la77::quit);
+  try {
+    auto node=std::make_shared<la77::Node>();
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    while (!la77::stop && rclcpp::ok()) executor.spin_once(std::chrono::milliseconds(100));
+    if (rclcpp::ok()) node->shutdown_stream();
+  } catch (const std::exception &e) {
+    std::fprintf(stderr,"la77_net_wrench: %s\n",e.what());
+    rclcpp::shutdown();
+    return 1;
+  }
+  rclcpp::shutdown();
+  return 0;
+}
