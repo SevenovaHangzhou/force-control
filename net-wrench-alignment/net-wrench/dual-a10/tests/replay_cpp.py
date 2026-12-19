@@ -103,30 +103,29 @@ def batches(model, side, a):
 
 
 def compare_scan(exe, params, rows, model):
-    for method in 'ABCD':
-        params[-1].write_text(json.dumps(config(method)))
-        pipes, _, _ = configure(model, params[-1], 0.)
-        result = execute(exe,params,rows)
-        worst = 0.
-        for i, side in enumerate(SIDES):
-            m = pipes[side].strategy
-            part = rows[:,i*23:i*23+23]
-            duration = rows.view('i8')[:,46+i]
-            n = np.count_nonzero(part.view('i8')[:,0])
-            marks = np.r_[np.flatnonzero(duration),n]
-            assert marks[0]==0
-            for start,end in zip(marks,marks[1:]):
-                if method!='A':
-                    m.duration = int(duration[start])
-                    assert m.begin(int(part.view('i8')[start,0])-1,None)
-                net, _, first = m.compute(batches(model,side,part[start:end]),None)
-                assert m.ready
-                actual = result[start:end,6*i:6*i+6]
-                assert np.isnan(actual[:first]).all()
-                diff = np.abs(net[first:]-actual[first:])
-                assert diff.max()<1e-8, (method,side,start,diff.max())
-                worst = max(worst,diff.max())
-        print(method,'full scan max |delta|',worst, flush=True)
+    method = 'D'
+    params[-1].write_text(json.dumps(config(method)))
+    pipes, _, _ = configure(model, params[-1], 0.)
+    result = execute(exe,params,rows)
+    worst = 0.
+    for i, side in enumerate(SIDES):
+        m = pipes[side].strategy
+        part = rows[:,i*23:i*23+23]
+        duration = rows.view('i8')[:,46+i]
+        n = np.count_nonzero(part.view('i8')[:,0])
+        marks = np.r_[np.flatnonzero(duration),n]
+        assert marks[0]==0
+        for start,end in zip(marks,marks[1:]):
+            m.duration = int(duration[start])
+            assert m.begin(int(part.view('i8')[start,0])-1,None)
+            net, _, first = m.compute(batches(model,side,part[start:end]),None)
+            assert m.ready
+            actual = result[start:end,6*i:6*i+6]
+            assert np.isnan(actual[:first]).all()
+            diff = np.abs(net[first:]-actual[first:])
+            assert diff.max()<1e-8, (method,side,start,diff.max())
+            worst = max(worst,diff.max())
+    print(method,'full scan max |delta|',worst, flush=True)
 
 
 def micro(exe, params, rows, model, method, notch):
@@ -137,7 +136,7 @@ def micro(exe, params, rows, model, method, notch):
     idx = np.arange(len(a),dtype=np.int64)
     info = a.view('i8')
     info[:,46:48] = 0
-    if method not in ('A','profile'):
+    if method != 'profile':
         info[0,46:48] = 2_000_000_000
     info[:,48] = 1 if notch else -2
     for j in (0,23):
@@ -189,10 +188,10 @@ def run(scan):
                         ROOT/'tests/replay_cpp.cpp',src/'pipeline.cpp','-lyaml-cpp','-o',exe],check=True)
         params = fixture(d,scan)
         model = Compensator(*params[:3])
-        rows = dataset(scan,model,config('A')['abcd']['archive'])
+        rows = dataset(scan,model,config('D')['abcd']['archive'])
         compare_scan(exe,params,rows,model)
         for notch in (False,True):
-            for method in ['profile','A','B','C','D','short_window']:
+            for method in ['profile','D','short_window']:
                 micro(exe,params,rows,model,method,notch)
 
 

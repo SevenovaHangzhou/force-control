@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .abcd import ABCD, METHODS, load_archive
+from .abcd import WristForceStaticTorque, load_archive
 from .strategies import STRATEGIES
 from .stream import NotchBank, PumpState, PublishClock
 
@@ -13,9 +13,9 @@ def configure(model, path, rate):
     config = json.loads(Path(path).read_text()) if path else {}
     name = config.pop('strategy', 'profile')
     abcd = config.pop('abcd', {})
-    if name in METHODS:
+    if name == WristForceStaticTorque.name:
         if 'strategy_options' in config or set(abcd) != {'archive', 'reference'}:
-            raise ValueError('ABCD requires abcd.archive and abcd.reference only')
+            raise ValueError('D requires abcd.archive and abcd.reference only')
         archive = Path(path).resolve().parent / abcd['archive']
         data = load_archive(archive, model)
     elif name not in STRATEGIES:
@@ -36,8 +36,8 @@ def configure(model, path, rate):
             raise ValueError('Provide frequencies for both wrists')
     pipelines = {}
     for side in sides:
-        if name in METHODS:
-            strategy = ABCD(model, side, name, data, abcd['reference'])
+        if name == WristForceStaticTorque.name:
+            strategy = WristForceStaticTorque(model, side, data, abcd['reference'])
         else:
             strategy = STRATEGIES[name](model, side, **options)
         bank = NotchBank(frequencies_hz=bands[side], **notch) if notch is not None else None

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 
-from .abcd import METHODS
+from .abcd import WristForceStaticTorque
 from .compensation import Compensator
 from .coverage import TrainingSupport
 from .processing import configure
@@ -32,22 +32,20 @@ def pack_side(model, training, side, pipe):
                                 bias=physical['bias'], anchors=physical['anchors'],
                                 alpha=physical['alpha'], factor=physical['negative_half_inverse_scale_squared'])
         result['support'] = training.sides[side]
-    elif name in METHODS:
-        if strategy.static is not None:
-            fit = strategy.static
-            if fit.kind == 'harmonic':
-                # Fold normalization into the intercept and feature weights.
-                weights = fit.coef / fit.scale[:, None]
-                weights[0] -= fit.mean @ weights
-                result['harmonic'] = weights
-            else:
-                result['static'] = {k: getattr(fit, k) for k in
-                                    ('mass', 'first', 'bias', 'anchors', 'alpha', 'factor')}
-        if name in ('C', 'D'):
-            weights = strategy.coef.copy()
-            weights[:3] *= 9.80665 / strategy.scale
-            result['wrist'] = weights
-        if name != 'A' and not result['lift']:
+    elif name == WristForceStaticTorque.name:
+        fit = strategy.static
+        if fit.kind == 'harmonic':
+            # Fold normalization into the intercept and feature weights.
+            weights = fit.coef / fit.scale[:, None]
+            weights[0] -= fit.mean @ weights
+            result['harmonic'] = weights
+        else:
+            result['static'] = {k: getattr(fit, k) for k in
+                                ('first', 'bias', 'anchors', 'alpha', 'factor')}
+        weights = strategy.coef.copy()
+        weights[:3] *= 9.80665 / strategy.scale
+        result['wrist'] = weights
+        if not result['lift']:
             raise ValueError('Missing reference lift')
     result['limits'] = {k: getattr(strategy, k) for k in
                         ('duration', 'step', 'gap', 'speed', 'span', 'frames', 'radius', 'max_std')
@@ -73,8 +71,8 @@ def prepare(bundle, model_path, runtime, coverage, stream, directory=None, domai
     source, template_id = None, ''
     if directory is not None:
         from .startup_zero import initialize, review_limits
-        if strategy.name != 'profile':
-            raise ValueError('startup_zero requires profile')
+        if strategy.name not in ('profile', WristForceStaticTorque.name):
+            raise ValueError('startup_zero supports profile or D')
         limits = [review_limits(model, Path(bundle).parent, side) for side in ('left', 'right')]
         digest = hashlib.sha256(json.dumps(limits, sort_keys=True).encode())
         for path in (bundle, runtime, coverage, stream):
@@ -83,13 +81,19 @@ def prepare(bundle, model_path, runtime, coverage, stream, directory=None, domai
         template_id = digest.hexdigest()
         if phase != 'validate':
             source = initialize(model, bundle, dict(directory=directory, domain=int(domain),
-                                expected_slaves=int(slaves), age_s=int(age_ns)*1e-9), cancelled)
+                                expected_slaves=int(slaves), age_s=int(age_ns)*1e-9), cancelled,
+                                None if strategy.name == 'profile' else
+                                {side: pipes[side].strategy for side in ('left', 'right')})
+    startup_bias = model.bundle.get('startup_force_bias', {})
     return dict(startup_source=source, template_id=template_id,
                 strategy=strategy.name, pump_topic=topic or '', timeout=pump.timeout if pump else 0,
                 runtime=runtime_digest,
                 calibration=getattr(strategy, 'version', model.bundle.get('assembly_id', '')),
                 session=str(model.bundle.get('session_zero', {}).get('window_last_ns', '')),
-                sides=[pack_side(model, training, side, pipes[side]) for side in ('left', 'right')])
+                sides=[dict(pack_side(model, training, side, pipes[side]),
+                            reference=startup_bias.get(side, []),
+                            startup_reference=bool(startup_bias.get(side)))
+                       for side in ('left', 'right')])
 
 
 if __name__ == '__main__':

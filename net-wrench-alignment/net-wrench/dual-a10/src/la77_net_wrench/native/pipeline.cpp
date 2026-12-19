@@ -40,6 +40,7 @@ double squared(const Features &x, const Features &y) {
 
 Pipeline::Pipeline(const YAML::Node &cfg, int side, double rate) {
   name = cfg["strategy"].as<std::string>();
+  check(absolute() || local() || candidate(), "Unknown net-wrench strategy");
   const auto a = cfg["sides"][side];
   sensor = a["sensor"].as<std::string>();
   frame = a["frame"].as<std::string>();
@@ -58,8 +59,9 @@ Pipeline::Pipeline(const YAML::Node &cfg, int side, double rate) {
     rotations.push_back({index, vec<9>(r[1]), vec<9>(r[2]), vec<9>(r[3])});
   }
   final_rotation = vec<9>(a["final"]);
-  mixed = name == "D";
-  size_t skip = mixed ? 3 : 0;
+  mixed = candidate();
+  startup_reference = a["startup_reference"] ? a["startup_reference"].as<bool>() : false;
+  const size_t skip = mixed ? 3 : 0;
   if (const auto h = a["harmonic"]) {
     has_harmonic = true;
     check(h.size() == 18, "Invalid harmonic model");
@@ -67,7 +69,7 @@ Pipeline::Pipeline(const YAML::Node &cfg, int side, double rate) {
   }
   if (const auto s = a["static"]) {
     has_static = true;
-    static_mass = s["mass"].as<double>();
+    if (!mixed) static_mass = s["mass"].as<double>();
     first = vec<3>(s["first"]);
     bias = vec<6>(s["bias"], skip);
     factor = s["factor"].as<double>();
@@ -76,16 +78,19 @@ Pipeline::Pipeline(const YAML::Node &cfg, int side, double rate) {
     for (size_t i = 0; i < centers.size(); ++i)
       bases.push_back({vec<17>(centers[i]), vec<6>(alpha[i], skip)});
   }
-  if (const auto w = a["wrist"]) {
-    has_wrist = true;
-    check(w.size() == 9, "Invalid wrist model");
-    for (int i = 0; i < 9; ++i) {
-      check(w[i].size() == 6-skip, "Invalid wrist coefficients");
-      for (size_t j = 0; j < 6-skip; ++j) wrist[i][j] = w[i][j].as<double>();
-    }
+  check(has_static + has_harmonic == (local() ? 0 : 1) && (!has_harmonic || mixed),
+        "Unexpected static model");
+  check(bool(a["wrist"]) == mixed, "Unexpected wrist model");
+  if (mixed) {
+    const auto w = a["wrist"];
+    check(w.size() == 9 && lift, "Invalid wrist model or missing lift");
+    for (int i = 0; i < 9; ++i) wrist[i] = vec<3>(w[i]);
   }
-  check((has_static != has_harmonic) == (name != "C" && !local()) &&
-        has_wrist == (name == "C" || mixed), "Missing model");
+  if (startup_reference) {
+    const auto r = a["reference"];
+    check(mixed && r && r.size() == 3, "Invalid startup D reference");
+    for (int i = 0; i < 3; ++i) offset[i] = r[i].as<double>();
+  }
   if (const auto c = a["support"]) {
     for (size_t i = 0; i < c[0].size(); ++i)
       anchors.push_back({vec<17>(c[0][i]), vec<7>(c[1][i])});
@@ -166,11 +171,11 @@ void Pipeline::predict(const Sample &s, Six &load) {
       for (int j = start_col; j < 6; ++j) load[j] += weight*b.alpha[j];
     }
   }
-  if (has_wrist) {
+  if (mixed) {
     constexpr int indices[] = {0,1,2,7,8,9,14,15,16};
-    for (int j = 0; j < 6-start_col; ++j) load[j] = 0;
+    for (int j = 0; j < 3; ++j) load[j] = 0;
     for (int i = 0; i < 9; ++i)
-      for (int j = 0; j < 6-start_col; ++j) load[j] += x[indices[i]]*wrist[i][j];
+      for (int j = 0; j < 3; ++j) load[j] += x[indices[i]]*wrist[i][j];
   }
 }
 
@@ -247,10 +252,10 @@ bool Pipeline::take(Ns stamp) {
   return true;
 }
 void Pipeline::reset() {
-  ready = absolute();
+  ready = absolute() || startup_reference;
   collecting = false;
   n = zero = 0;
-  status = ready ? (candidate() ? "STATIC" : "PROFILE") : "WAITING_FOR_UNLOADED_CONFIRMATION";
+  status = ready ? "PROFILE" : "WAITING_FOR_UNLOADED_CONFIRMATION";
   grid = -1;
   notch.last = 0;
   notch.status = notch.count ? "IDLE" : "DISABLED";
@@ -272,7 +277,7 @@ void Pipeline::cancel(const char *reason) {
     ready = false;
     n = zero = 0;
   }
-  collecting = false;  // B/C/D keep the previous completed reference.
+  collecting = false;  // D keeps the previous completed reference.
   status = reason;
 }
 bool Pipeline::gap(const Sample &s) const {
@@ -295,10 +300,9 @@ void Pipeline::collect(const Sample &s, const Pump &pump, const Output &o) {
   ++n;
   last = s.stamp;
   last_count = s.counter;
-  int cols = mixed ? 3 : 6;
-  for (int i = 0; i < cols; ++i) total[i] += o.raw[i]-o.load[i];
+  for (int i = 0; i < 3; ++i) total[i] += o.raw[i]-o.load[i];
   if (s.stamp-first_t >= limits.duration) {
-    for (int i = 0; i < cols; ++i) offset[i] = total[i]/n;
+    for (int i = 0; i < 3; ++i) offset[i] = total[i]/n;
     ready = true;
     zero = s.stamp;
     collecting = false;
@@ -349,13 +353,13 @@ bool Pipeline::process(const Sample &s, const Pump &pump, Output &o) {
     if (!window(s, pump, o)) return false;
   } else {
     predict(s, o.load);
-    if (!absolute()) {
+    if (mixed) {
       // The completing sample still belongs to the old reference epoch.
       const bool was_ready = ready;
       const auto previous = offset;
       if (collecting) collect(s, pump, o);
       if (!was_ready) return false;
-      for (int j = 0; j < (mixed ? 3 : 6); ++j) o.load[j] += previous[j];
+      for (int j = 0; j < 3; ++j) o.load[j] += previous[j];
     }
   }
   for (int j = 0; j < 6; ++j) {

@@ -8,11 +8,11 @@
 
 **独立进程 0.2.0**　[运行框图、租约接口、净力算法冷切换与复测步骤](STREAMING.md)。双 A10 默认入口先完成启动采零，再按租约开始采集，最后一份租约释放或过期后停采。
 
-[修改 stream.json](stream.json) 的 `strategy` 可选 `profile`、`short_window`、`A`、`B`、`C`、`D`。重启独立净力服务生效。见 [ABCD 使用与验证](STREAMING.md#abcd)。
+[修改 stream.json](stream.json) 的 `strategy` 保留 `D`、`profile` 和 `short_window`。生产默认使用 `D`。重启独立净力服务生效。见 [D 使用与验证](STREAMING.md#d)。
 
 [独立节点的 C++ 实现和 500 Hz 测试](CPP500.md) 随 `build.sh` 构建，`start-a10.sh` 默认使用它。
 
-运行包名 la77_net_wrench。下文介绍双 A10 的默认 profile 模式。仅发布观测数据，无运动控制权。
+运行包名 la77_net_wrench。下文介绍双 A10 的默认 D 模式。仅发布观测数据，无运动控制权。
 
 [从净力到贴合的源码地图](../../README.md#source-map) · [导纳贴合接口](../../README.md#compatibility)
 
@@ -59,7 +59,7 @@ CPU27 分区和运行模型就绪后即可运行 `bash start-a10.sh`，允许比
 | `ZERO_RETRY` | 当前结果未通过，等待重新采集 |
 | `READY` | 可以申请净力。无租约时显示 `IDLE`，不会持续发布净力 |
 
-直接启动裸节点或 `dual.launch.py` 时默认 `startup_zero=false`，回放和固定档案行为不变。`start-a10.sh` 在 `profile` 下自动传入 true，其他算法保持原有会话检查和参考采集方式。
+直接启动裸节点或 `dual.launch.py` 时默认 `startup_zero=false`，回放和固定档案行为不变。`start-a10.sh` 在 `D` 下自动传入 true，启动采零结果用于三轴力空载参考。
 
 ## 验证边界
 

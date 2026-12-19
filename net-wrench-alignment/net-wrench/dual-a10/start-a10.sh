@@ -15,7 +15,7 @@ stream_config=${LA77_STREAM_CONFIG:-"$release/stream.json"}
 startup_zero=$(/usr/bin/python3 - "$profile/compensation.json" "$stream_config" <<'PY'
 import json, sys
 from pathlib import Path
-if json.loads(Path(sys.argv[2]).read_text()).get("strategy", "profile") == "profile":
+if json.loads(Path(sys.argv[2]).read_text()).get("strategy", "profile") in ("profile", "D"):
     print("true")
     sys.exit(0)
 record=json.loads(Path(sys.argv[1]).read_text())['session_zero']

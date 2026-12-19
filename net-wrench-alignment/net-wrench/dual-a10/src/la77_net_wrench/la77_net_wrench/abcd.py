@@ -1,4 +1,4 @@
-"""Frozen ABCD-20261218-v1 observation models. Never import code from the ZIP."""
+"""Frozen D-20261218-v1 observation model. Coefficients are read from the frozen archive."""
 import hashlib
 import json
 from zipfile import ZipFile
@@ -8,7 +8,6 @@ import numpy as np
 from .stream import positive
 
 VERSION = 'ABCD-20261218-v1'
-METHODS = ('A', 'B', 'C', 'D')
 SHA256 = {
     'protocol': '7896c30b56f60bb55df6a43d53db2f91c234c3cb60fdac893010e0b4ac0a6318',
     'static': '3b64bbbdc1c2d2c433d28a5cd8446183fbe8a40210e621c823d7f3e428d8cecf',
@@ -44,22 +43,21 @@ def load_archive(path, model):
     return data
 
 
-class StaticLoad:
-    """Exactly the two static regressors used by A. D needs only torque columns."""
-    def __init__(self, spec, torque_only):
-        self.cols = slice(3, 6) if torque_only else slice(0, 6)
+class StaticTorque:
+    """Only the three torque columns of the frozen static fit are used."""
+    def __init__(self, spec):
         self.kind = spec['kind']
         if self.kind == 'harmonic':
             self.mean, self.scale = np.array(spec['mean']), np.array(spec['scale'])
-            self.coef = np.array(spec['coefficient'])[:, self.cols].copy()
+            self.coef = np.array(spec['coefficient'])[:, 3:6].copy()
         elif self.kind == 'physical_rbf':
             p = spec['physical']
-            self.mass, self.first = p['mass'], np.array(p['first_moment'])
-            self.bias = np.array(p['bias'])[self.cols]
+            self.first = np.array(p['first_moment'])
+            self.bias = np.array(p['bias'])[3:6]
             self.anchors = np.array(spec['anchors'])
             self.norms = np.sum(self.anchors**2, axis=1)
             self.factor = -.5 / spec['lengthscale']**2
-            self.alpha = np.array(spec['alpha'])[:, self.cols].copy()
+            self.alpha = np.array(spec['alpha'])[:, 3:6].copy()
         else:
             raise ValueError('ABCD_UNKNOWN_MODEL')
 
@@ -70,27 +68,22 @@ class StaticLoad:
             return ((design-self.mean)/self.scale) @ self.coef
         d2 = np.sum(x*x, axis=1)[:, None] + self.norms - 2*(x @ self.anchors.T)
         correction = np.exp(self.factor * np.maximum(0., d2)) @ self.alpha
-        torque = np.cross(self.first, g)
-        rigid = torque if self.cols.start == 3 else np.column_stack((self.mass*g, torque))
-        return rigid + self.bias + correction
+        return np.cross(self.first, g) + self.bias + correction
 
 
-class ABCD:
-    """A is absolute. B/C/D use the last completed, explicitly confirmed empty window."""
+class WristForceStaticTorque:
+    """D uses an unloaded reference for force only. Torque is absolute."""
     version = VERSION
+    name = 'D'
 
-    def __init__(self, model, side, name, data, reference):
-        self.name, self.side, self.model = name, side, model
+    def __init__(self, model, side, data, reference):
+        self.side, self.model = side, model
         self.units = np.array(data['protocol']['raw_units_per_N_Nm'])
-        self.static = None
-        if name in ('A', 'B', 'D'):
-            self.static = StaticLoad(data['static'][side]['model'], name == 'D')
-        if name in ('C', 'D'):
-            spec = data['wrist'][side]
-            self.scale = spec['gravity_scale']
-            self.coef = np.array(spec['coefficient'])[:, :3 if name == 'D' else 6]
-        if name != 'A':
-            self._limits(**reference)
+        self.static = StaticTorque(data['static'][side]['model'])
+        spec = data['wrist'][side]
+        self.scale = spec['gravity_scale']
+        self.coef = np.array(spec['coefficient'])[:, :3].copy()
+        self._limits(**reference)
         self.reset()
 
     def _limits(self, *, duration_s, counter_step, max_gap_s, max_speed_rad_s,
@@ -104,19 +97,25 @@ class ABCD:
         self.span = np.array([positive(max_joint_span_rad, 'max_joint_span_rad')]*7 +
                              [positive(max_lift_span_m, 'max_lift_span_m')])
 
+    def predicted_force(self, model, positions, joints):
+        gravity = model.gravity[self.side].gravity(positions)
+        wrist = joints[:, -3:]
+        x = np.concatenate((gravity / self.scale, np.sin(wrist), np.cos(wrist)), axis=1)
+        return x @ self.coef
+
     def reset(self):
-        self.ready = self.name == 'A'
+        self.ready = False
         self.zero_ns = self.anchor = self.start = None
         self.n = 0
-        self.status = 'STATIC' if self.ready else 'WAITING_FOR_UNLOADED_CONFIRMATION'
+        self.status = 'WAITING_FOR_UNLOADED_CONFIRMATION'
 
     def begin(self, stamp, pump):
-        if self.name == 'A' or self.start is not None or (pump and pump.at(stamp) is None):
+        if self.start is not None or (pump and pump.at(stamp) is None):
             return False
         self.start = stamp
         self.generation = pump.generation if pump else None
         self.n = 0
-        self.total = np.zeros(6 if self.name != 'D' else 3)
+        self.total = np.zeros(3)
         self.status = 'REFRESHING' if self.ready else 'COLLECTING'
         return True
 
@@ -164,30 +163,21 @@ class ABCD:
             return None, None, len(q)
         g = self.model.gravity[self.side].gravity(rows['positions'])
         raw = rows['raw_counts'] / self.units
-        if self.name in ('A', 'B'):
-            load = self.static(g, q)
-        else:
-            wrist = q[:, -3:]
-            x = np.concatenate((g/self.scale, np.sin(wrist), np.cos(wrist)), axis=1)
-            load = x @ self.coef
-            if self.name == 'D':
-                load = np.column_stack((load, self.static(g, q)))
-        first = 0
-        if self.name != 'A':
-            # For C/D, mean(y - x @ coef) equals mean(y) - mean(x) @ coef.
-            # For B the reference is the mean residual of the static model.
-            end = len(q)
-            previous = self.anchor
-            view = load[:, :3] if self.name == 'D' else load
-            if self.start is not None:
-                original = rows['original_counts'][:, :view.shape[1]] / self.units[:view.shape[1]]
-                end = self._collect(rows, original-view, pump)
-            if previous is None:
-                first = end
-            else:
-                view[:end] += previous
-            if end < len(q):
-                view[end:] += self.anchor
+        wrist = q[:, -3:]
+        x = np.concatenate((g/self.scale, np.sin(wrist), np.cos(wrist)), axis=1)
+        force = x @ self.coef
+        # The sample completing a reference is still scored with the old bias.
+        previous = self.anchor
+        end = len(q)
+        if self.start is not None:
+            original = rows['original_counts'][:, :3] / self.units[:3]
+            end = self._collect(rows, original - force, pump)
+        if previous is not None:
+            force[:end] += previous
+        if end < len(q):
+            force[end:] += self.anchor
+        first = end if previous is None else 0
+        load = np.column_stack((force, self.static(g, q)))
         if not np.isfinite(load).all():
             raise ValueError('ABCD_NONFINITE_LOAD')
         return raw-load, load, first

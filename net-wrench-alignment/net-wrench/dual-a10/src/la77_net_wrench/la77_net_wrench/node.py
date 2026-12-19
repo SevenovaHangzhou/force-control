@@ -14,7 +14,7 @@ from geometry_msgs.msg import Vector3Stamped, WrenchStamped
 from std_msgs.msg import Bool
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from .compensation import Compensator
-from .abcd import ABCD
+from .abcd import WristForceStaticTorque
 from .processing import configure
 from .service import StreamServices
 from .coverage import TrainingSupport
@@ -187,7 +187,7 @@ class NetWrenchNode(StreamServices, Node):
             if self.valid[side] and latest is not None:
                 stamp, batch_positions = latest
                 strategy = self.pipelines[side].strategy
-                if isinstance(strategy, ABCD):
+                if isinstance(strategy, WristForceStaticTorque):
                     # r6 coverage anchors are unrelated to these observation candidates.
                     self.coverage_status[side] = dict(coverage_supported=False, source_stamp_ns=stamp)
                 elif strategy.name == 'short_window':
@@ -216,7 +216,7 @@ class NetWrenchNode(StreamServices, Node):
             pipe = self.pipelines[side]
             strategy = pipe.strategy
             local = strategy.name == 'short_window'
-            candidate = isinstance(strategy, ABCD)
+            candidate = isinstance(strategy, WristForceStaticTorque)
             status = DiagnosticStatus()
             status.name, status.hardware_id = self.get_fully_qualified_name()+'/'+side, self.compensator.bundle['sides'][side]['sensor_serial']
             support = self.coverage_status[side]
@@ -231,7 +231,7 @@ class NetWrenchNode(StreamServices, Node):
             elif not strategy.ready:
                 status.message = strategy.status
             elif candidate and self.valid[side]:
-                status.message = 'ABCD_OBSERVATION_ONLY'
+                status.message = 'D_OBSERVATION_ONLY'
             elif not self.valid[side]:
                 status.message = 'WAITING_FOR_SAMPLES'
             else:
@@ -266,7 +266,7 @@ class NetWrenchNode(StreamServices, Node):
             if self.recovery and self.recovery.state != 'READY':
                 values.update(tare_state=self.recovery.state, session_zero='')
             if candidate:
-                values.update(bias_owner='ABCD', model_kind=strategy.name,
+                values.update(bias_owner='D_force_reference', model_kind=strategy.name,
                               calibration_id=strategy.version, session_zero=strategy.zero_ns or '',
                               reference_stamp_ns=strategy.zero_ns or '', observation_only=True)
                 values.pop('mass_kg')

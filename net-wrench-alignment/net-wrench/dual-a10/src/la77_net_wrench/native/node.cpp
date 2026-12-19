@@ -478,7 +478,7 @@ class Node final : public rclcpp::Node {
       else if (!a.leases) d.message="IDLE";
       else if (!p.ready) d.message=p.status;
       else if (!a.valid) d.message="WAITING_FOR_SAMPLES";
-      else if (p.candidate()) d.message="ABCD_OBSERVATION_ONLY";
+      else if (p.candidate()) d.message="D_OBSERVATION_ONLY";
       else d.message=ok ? "STREAMING" : "COVERAGE_PENDING_OR_OUTSIDE";
       auto add=[&](const char *k,const std::string &v) {
         diagnostic_msgs::msg::KeyValue kv;
@@ -520,7 +520,7 @@ class Node final : public rclcpp::Node {
       add("notch_frequencies_hz",p.notch.frequencies);
       int on=pump.at(clock_ns());
       add("pump_on",!feedback ? "UNCONFIGURED" : on<0 ? "None" : boolean(on));
-      add("bias_owner",p.candidate() ? "ABCD" : p.local() ? "short_window" : "r6");
+      add("bias_owner",p.candidate() ? "D_force_reference" : p.local() ? "short_window" : "r6");
       add("runtime_model_sha256",runtime);
       add("model_kind",p.candidate() ? p.name : p.kind);
       add("tool_version",p.tool);

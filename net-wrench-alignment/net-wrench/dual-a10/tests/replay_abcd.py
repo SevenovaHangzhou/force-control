@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 import numpy as np
 
-from la77_net_wrench.abcd import ABCD, METHODS, VERSION, load_archive
+from la77_net_wrench.abcd import WristForceStaticTorque, VERSION, load_archive
 from la77_net_wrench.kinematics import SensorGravity
 
 
@@ -40,13 +40,13 @@ def replay(run):
         raise ValueError('Expected original ABCD scan')
     with ZipFile(archive) as z, z.open(VERSION+'/baseline/windows.csv') as file:
         expected = {(r['side'],r['method'],int(r['window'])):r
-                    for r in csv.DictReader(TextIOWrapper(file,encoding='utf8'))}
+                    for r in csv.DictReader(TextIOWrapper(file,encoding='utf8')) if r['method']=='D'}
     keys = ['force_rms_N','force_max_N','torque_rms_Nm','torque_max_Nm',
             'Fx_N','Fy_N','Fz_N','Tx_Nm','Ty_Nm','Tz_Nm']
     worst = 0.
     checked = 0
     for side, spec in sides.items():
-        models = [ABCD(model,side,m,data,cfg['reference']) for m in METHODS]
+        m = WristForceStaticTorque(model,side,data,cfg['reference'])
         sensor = spec['sensor_name']+'/'
         records = [r for r in read(report)['windows'] if r['side']==side]
         for i, rec in enumerate(records,1):
@@ -60,29 +60,28 @@ def replay(run):
                         positions={n:v[:,columns[n+'/position']] for n in gravity[side].names},
                         joints=v[:,[columns[n+'/position'] for n in spec['joint_names']]],
                         velocities=v[:,[columns[n+'/velocity'] for n in spec['joint_names']]])
-            for m in models:
-                if rec['role']=='reference' and m.name!='A':
-                    # Compare the exact marker-bounded window, including the reader's tail batch.
-                    m.duration=int(t[-1]-t[0])
-                    if not m.begin(int(t[0])-1,None):
-                        raise AssertionError(m.status)
-                net, _, first = m.compute(rows,None)
-                if not m.ready or (i==1 and m.name!='A' and first!=len(t)):
-                    raise AssertionError((side,i,m.name,m.status))
-                if i==1:
-                    continue
-                if first:
-                    raise AssertionError('Unexpected blank frames')
-                row=expected.pop((side,m.name,i))
-                f = np.linalg.norm(net[:,:3],axis=1)
-                tau = np.linalg.norm(net[:,3:],axis=1)
-                scores = np.r_[np.sqrt(np.mean(f*f)),f.max(),np.sqrt(np.mean(tau*tau)),tau.max(),net.mean(axis=0)]
-                diff = np.max(np.abs(scores-np.array([float(row[k]) for k in keys])))
-                if not diff < 1e-8 or len(t)!=int(row['samples']):
-                    raise AssertionError((side,i,m.name,diff))
-                worst=max(worst,diff)
-                checked+=1
-    if expected or checked!=2040:
+            if rec['role']=='reference':
+                # Compare the exact marker-bounded window, including the reader's tail batch.
+                m.duration=int(t[-1]-t[0])
+                if not m.begin(int(t[0])-1,None):
+                    raise AssertionError(m.status)
+            net, _, first = m.compute(rows,None)
+            if not m.ready or (i==1 and first!=len(t)):
+                raise AssertionError((side,i,m.name,m.status))
+            if i==1:
+                continue
+            if first:
+                raise AssertionError('Unexpected blank frames')
+            row=expected.pop((side,m.name,i))
+            f = np.linalg.norm(net[:,:3],axis=1)
+            tau = np.linalg.norm(net[:,3:],axis=1)
+            scores = np.r_[np.sqrt(np.mean(f*f)),f.max(),np.sqrt(np.mean(tau*tau)),tau.max(),net.mean(axis=0)]
+            diff = np.max(np.abs(scores-np.array([float(row[k]) for k in keys])))
+            if not diff < 1e-8 or len(t)!=int(row['samples']):
+                raise AssertionError((side,i,m.name,diff))
+            worst=max(worst,diff)
+            checked+=1
+    if expected or checked!=510:
         raise AssertionError('Missing baseline windows')
     print('Matched',checked,'rows, maximum absolute difference',worst)
 

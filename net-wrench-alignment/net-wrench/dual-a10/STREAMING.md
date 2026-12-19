@@ -41,7 +41,7 @@ flowchart TD
 | `acquire` · AcquireStream | 随机会话 ID `client_id`、`side` 取 left、right 或 both | 返回 `lease_id`、`ttl_ms`、`strategy`、`publish_rate_hz`。相同 ID 和侧别重试复用租约 |
 | `renew` · StreamLease | `lease_id` | 从本次续约重新计时，过期后需重新申请 |
 | `release` · StreamLease | `lease_id` | 该侧最后一份租约释放后停算并清除短窗状态。另一侧可以继续 |
-| `confirm_unloaded` · ConfirmUnloaded | `lease_id`、单侧 `side`、`unloaded_and_static=true` | 短窗或 B/C/D 的参考开始采集。等待诊断 `tare_state=READY` 及新鲜净力后使用 |
+| `confirm_unloaded` · ConfirmUnloaded | `lease_id`、单侧 `side`、`unloaded_and_static=true` | 短窗或 D 的参考开始采集。等待诊断 `tare_state=READY` 及新鲜净力后使用 |
 
 默认 `lease_ttl_ms=10000`，最多 64 份并发租约。客户端按返回时长的三分之一续约，未续约时用单调时钟自动回收。服务调用超时或 `accepted=false` 时停止使用本次数据并查看 `reason`。数据源故障会撤销全部租约。启用启动采零时，服务恢复后重新申请即可。固定档案模式保持原故障处理逻辑。
 
@@ -64,25 +64,21 @@ ros2 param set /la77_net_wrench publish_rate_hz 100.0
 
 - [短窗模板](examples/short-window.template.json)选择 `short_window`。人工确认对应侧已空载、静止且无接触后，使用 `wrench_client --side right --confirm-unloaded` 或调用确认服务。仅取确认后连续的 `frames` 个独立**未滤波**六轴读数的均值，单位换算后从当前六轴数据直接扣除。无二次重力或档案零偏扣减。采集期间逐帧检查关节速度、计数步长、最大时间间隔和分量标准差。恒定接触力无法仅靠方差识别。
 - 首帧七关节实测位置作为锚点。单个关节偏差超过 `max_joint_delta_rad`、样本断档或该侧最后一份租约结束时丢弃短窗零偏。失效后需重新确认，回原位也不会自动恢复。有效期间拒绝再次清零。双侧独立确认。短窗的 `coverage_supported` 表示在零点附近，不能解读为全姿态标定精度。
-- [模型及陷波模板](examples/profile-notch.template.json)选择 `profile`，按现有档案计算静态重力、重力矩和会话零偏。新增算法需同步 [C++ 实现](src/la77_net_wrench/native/pipeline.cpp)、[模型导出](src/la77_net_wrench/la77_net_wrench/prepare_cpp.py) 和 Python 对照实现。全局单选，重启时生效。A、B、C、D 使用下节的独立冻结系数。
+- [模型及陷波模板](examples/profile-notch.template.json)选择 `profile`，按现有档案计算静态重力、重力矩和会话零偏。新增算法需同步 [C++ 实现](src/la77_net_wrench/native/pipeline.cpp)、[模型导出](src/la77_net_wrench/la77_net_wrench/prepare_cpp.py) 和 Python 对照实现。全局单选，重启时生效。D 使用下节的独立冻结系数。
 - 所有算法都可配置相同的 `notch` 对象。省略时关闭。每侧独立配置 1 至 16 个有效频点，均小于腕部采样率一半，quality 为公共 Q 值。`sample_hz` 为 500，`counter_step` 和 `max_jitter_s` 来自独立腕样本。六通道按频点依次滤波，限频发生在计算之后。可选 `raw_wrench` 始终保留未滤波原值。滤后结果不可替代独立保护信号。
 - `pump_topic` 为唯一可信的周期性 `std_msgs/msg/Bool` 反馈，Reliable、Volatile，按本机接收时间判新鲜。气泵开启时使用实测频点，停泵、来源不唯一、反馈超时、计数或节拍异常时旁路并清滤波历史。开启陷波的短窗在泵状态不明时拒绝采零。现场需要提供该反馈及实测频点。驱动的 `/plc/io_state` 属于 RT-Control 内部消息，不能直接当作 Bool，开泵指令也不能证明泵已开启。
 - 诊断包含 `active_leases`、`processed`、`published`、`notch_state`、`notch_gaps`、`pump_on`、`tare_state` 和 `strategy`。未做运动惯性补偿。
 
-## ABCD
+## D
 
-从 [stream.json](stream.json) 冷切换。使用 `start-a10.sh` 时，直接修改首行配置项 `"strategy": "D"`，保留其余字段，保存并重启独立净力节点。A、B、C 同理。一次只执行一种方案，双臂采用同一编号，参数与参考独立。默认保留 `profile`。若设置了 `LA77_STREAM_CONFIG`，请修改该变量指向的文件。直接用 launch 启动时指定 `stream_config:=/绝对路径/stream.json`。
+从 [stream.json](stream.json) 选择 D。生产启动入口已经设置为 D。每次只运行一种策略，双臂共用 D 模型。若设置了 `LA77_STREAM_CONFIG`，请确保它指向同样的 D 配置。直接用 launch 启动时指定 `stream_config:=/绝对路径/stream.json`。
 
 | strategy | 力 | 力矩 | 申请后首次空载确认 |
 |---|---|---|---|
-| A | 本轮静态模型 | 本轮静态模型 | 无需 |
-| B | A 加参考残差补偿 | A 加参考残差补偿 | 需要 |
-| C | 腕姿模型 | 腕姿模型 | 需要 |
-| D | C 的力 | A 的力矩 | 需要 |
+| D | 腕姿模型加空载参考 | 原静态模型 | 启动采零自动建立三轴力参考 |
+D 使用传感器系重力方向及末三关节角的正弦、余弦计算三轴力，并以启动采零或显式空载参考窗口修正三轴力。三轴力矩沿用原静态模型。保留可选泵陷波，无额外的 r6 重力或零偏扣减。
 
-A 的左臂使用 harmonic，右臂使用 physical_rbf。B 用上次确认空载时原始量与 A 预测量的平均差作偏置。C 使用传感器系重力方向及末三关节角的正弦、余弦，按相对上次空载参考的特征变化修正载荷。D 只取 C 的三轴力和 A 的三轴力矩。四种模式均直接从原始输入计算，保留可选泵陷波，无额外的 r6 重力或零偏扣减。
-
-**参考采集**　B、C、D 首次申请后等待确认，静止、空载、无接触时调用 `confirm_unloaded`。例如在已确认右臂满足条件时运行以下客户端。
+**参考采集**　生产入口的 D 在首次接入和换源时自动使用 12 秒启动采零结果。若需要在运行中刷新，可在静止、空载、无接触时调用 `confirm_unloaded`。
 
 ```bash
 ros2 run la77_net_wrench wrench_client --side right --confirm-unloaded
@@ -92,7 +88,7 @@ ros2 run la77_net_wrench wrench_client --side right --confirm-unloaded
 
 **部署和诊断**　保留当前 A10 档案、会话及运行模型检查。读取 `abcd.archive` 指向的原始 ZIP，路径相对于配置文件。模型文件 `local-models/ABCD-20261218-v1.zip` 仅保留本地，另行部署时需随配置放置。仅解析三份经过 SHA-256 校验的 JSON。模型摘要、绑定或系数不匹配会拒绝启动。参考诊断 `strategy`、`tare_state` 和 `reference_stamp_ns`。冻结包标明离线候选，沿用原观测话题，标记 `observation_only=True`、`coverage_supported=False`，不沿用原 r6 的 RPZ 闭环资格。
 
-**验证范围**　使用 `scan-20261218-182512` 原轮记录逐窗口对照，按原始标记保留每个参考窗口的全部样本，未开启泵陷波。双臂各 255 个计分窗口，四种算法共 2,040 行。逐行核对六轴均值、合力与合力矩的 RMS 和峰值，最大绝对数值差 1.82 × 10⁻¹³。在线参考用配置时长，录制时的窗口末尾可能额外包含数帧。结果仅验证计算一致性，尚未做新一轮实机验证。
+**验证范围**　使用 `scan-20261218-182512` 原轮记录逐窗口对照，按原始标记保留每个参考窗口的全部样本，未开启泵陷波。D 共 510 个双臂窗口。逐行核对六轴均值、合力与合力矩的 RMS 和峰值，最大绝对数值差 1.82 × 10⁻¹³。在线参考用配置时长，录制时的窗口末尾可能额外包含数帧。结果是同一轮离线回放，不能替代新的跨开机实机验证。
 
 ## 本地复测
 

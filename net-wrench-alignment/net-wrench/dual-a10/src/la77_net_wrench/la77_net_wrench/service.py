@@ -7,7 +7,7 @@ from std_msgs.msg import Bool
 from .leases import Leases
 from .source import WristSource
 from .stream import PublishClock
-from .abcd import ABCD
+from .abcd import WristForceStaticTorque
 from .strategies import ShortWindow
 
 
@@ -56,7 +56,7 @@ class StreamServices:
         for s, key in tuple(self.owner.items()):
             if key not in self.leases.entries:
                 strategy = self.pipelines[s].strategy
-                if isinstance(strategy, ABCD) and strategy.start is not None:
+                if isinstance(strategy, WristForceStaticTorque) and strategy.start is not None:
                     strategy.cancel('CONFIRMING_CLIENT_GONE')
                 elif not strategy.ready:
                     strategy.reset('CONFIRMING_CLIENT_GONE')
@@ -138,7 +138,7 @@ class StreamServices:
             response.reason = 'ACTIVE_SIDE_AND_UNLOADED_CONFIRMATION_REQUIRED'
             return response
         strategy = self.pipelines[side].strategy
-        if not isinstance(strategy, (ShortWindow, ABCD)) or strategy.name == 'A':
+        if not isinstance(strategy, (ShortWindow, WristForceStaticTorque)):
             response.reason = 'STRATEGY_HAS_NO_TARE'
         elif not strategy.begin(time.time_ns(), self.pump):
             response.reason = 'ALREADY_READY_OR_COLLECTING_OR_PUMP_UNKNOWN'

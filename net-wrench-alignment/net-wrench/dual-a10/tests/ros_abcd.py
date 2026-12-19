@@ -76,10 +76,9 @@ def run(method):
                 (d/'stream.json').write_text('{"strategy":"profile"}')
                 wait(.07)
                 assert server.pipelines['right'].strategy.name==method
-                if method!='A':
-                    assert not found
-                    call(ConfirmUnloaded,'confirm_unloaded',side='right',lease_id=session.lease_id,unloaded_and_static=True)
-                    wait(2.1)
+                assert not found
+                call(ConfirmUnloaded,'confirm_unloaded',side='right',lease_id=session.lease_id,unloaded_and_static=True)
+                wait(2.1)
                 assert found and server.valid['right']
                 assert not server.coverage_status['right']['coverage_supported']
                 call(StreamLease,'release',lease_id=session.lease_id)
@@ -93,5 +92,4 @@ def run(method):
 
 if __name__=='__main__':
     assert os.environ['ROS_LOCALHOST_ONLY']=='1' and os.environ['ROS_DOMAIN_ID']=='199'
-    for method in 'ABCD':
-        run(method)
+    run('D')

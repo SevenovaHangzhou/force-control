@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from la77_net_wrench.abcd import METHODS, load_archive, VERSION
+from la77_net_wrench.abcd import load_archive, VERSION
 from la77_net_wrench.processing import configure
 from test_stream import rows
 
@@ -32,7 +32,7 @@ def frozen():
             'wrist':{'right':{'gravity_scale':9.80665,'coefficient':np.ones((9,6))}}}
 
 
-class ABCDTest(unittest.TestCase):
+class StrategyDTest(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -45,33 +45,34 @@ class ABCDTest(unittest.TestCase):
         with patch('la77_net_wrench.processing.load_archive',return_value=frozen()):
             return configure(model(),self.path,0.)[0]['right']
 
-    def test_cold_selection_and_batch_boundary(self):
-        for name in METHODS:
+    def test_removed_methods_rejected_before_loading_archive(self):
+        for name in ('A', 'B', 'C'):
             with self.subTest(method=name):
-                p=self.start(name)
-                self.path.write_text('{"strategy":"profile"}')
-                self.assertEqual(p.strategy.name,name)
-                if name=='A':
-                    self.assertFalse(p.strategy.begin(0,None))
-                    items=list(p.process(batch(),None))
-                    self.assertEqual(len(items),5)
-                    np.testing.assert_allclose(items[0][1],3-np.arange(6))
-                    continue
-                self.assertEqual(list(p.process(batch(),None)),[])
-                self.assertTrue(p.strategy.begin(10000000,None))
-                self.assertEqual(list(p.process(batch(6,2),None)),[])
-                out=list(p.process(batch(8,3),None))
-                self.assertEqual(len(out),2)
-                self.assertEqual(out[0][0],18000000)
-                want=np.array([0,0,0,0,-1,-2]) if name=='D' else np.zeros(6)
-                np.testing.assert_allclose(out[0][1],want,atol=1e-12)
-                self.assertTrue(p.strategy.begin(20000000,None))
-                out=list(p.process(batch(11,value=4.),None))
-                np.testing.assert_allclose(out[2][1][:3],1.,atol=1e-12)
-                np.testing.assert_allclose(out[3][1][:3],0.,atol=1e-12)
-                p.reset()
-                self.assertFalse(p.strategy.ready)
-                self.assertIsNone(p.strategy.anchor)
+                self.path.write_text(json.dumps(dict(strategy=name, abcd={})))
+                with self.assertRaisesRegex(ValueError, 'Unknown net-wrench strategy'):
+                    configure(model(), self.path, 0.)
+
+    def test_cold_selection_and_batch_boundary(self):
+        p=self.start('D')
+        self.path.write_text('{"strategy":"profile"}')
+        self.assertEqual(p.strategy.name,'D')
+        self.assertEqual(list(p.process(batch(),None)),[])
+        self.assertTrue(p.strategy.begin(10000000,None))
+        self.assertEqual(list(p.process(batch(6,2),None)),[])
+        out=list(p.process(batch(8,3),None))
+        self.assertEqual(len(out),2)
+        self.assertEqual(out[0][0],18000000)
+        want=np.array([0,0,0,0,-1,-2])
+        np.testing.assert_allclose(out[0][1],want,atol=1e-12)
+        self.assertTrue(p.strategy.begin(20000000,None))
+        out=list(p.process(batch(11,value=4.),None))
+        np.testing.assert_allclose(out[2][1][:3],1.,atol=1e-12)
+        np.testing.assert_allclose(out[3][1][:3],0.,atol=1e-12)
+        # The reference shifts force only. Torque still tracks the static model.
+        np.testing.assert_allclose(out[3][1][3:], [1., 0., -1.], atol=1e-12)
+        p.reset()
+        self.assertFalse(p.strategy.ready)
+        self.assertIsNone(p.strategy.anchor)
 
     def test_bad_refresh_retains_old_anchor(self):
         for key in ['joints','velocities','positions','counters']:

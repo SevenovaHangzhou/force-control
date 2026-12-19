@@ -64,9 +64,9 @@ class Pipeline {
   void set_rate(double rate);
   bool confirm(Ns now, const Pump &);
   Support assess() const;
-  bool candidate() const { return name.size() == 1; }
+  bool candidate() const { return name == "D"; }
   bool local() const { return name == "short_window"; }
-  bool absolute() const { return name == "A" || name == "profile"; }
+  bool absolute() const { return name == "profile"; }
 
   std::string name, sensor, frame, serial, tool, kind;
   std::array<std::string, 7> joints;
@@ -98,8 +98,9 @@ class Pipeline {
   std::vector<Basis> bases;
   std::vector<Anchor> anchors;
   std::array<Six, 18> harmonic{};
-  std::array<Six, 9> wrist{};
-  bool has_harmonic{}, has_static{}, has_wrist{}, mixed{};
+  std::array<Vec<3>, 9> wrist{};
+  bool has_harmonic{}, has_static{}, mixed{};
+  bool startup_reference{};
   Features x{};
   Seven q{};
   Ns origin{}, start{}, first_t{}, last{};

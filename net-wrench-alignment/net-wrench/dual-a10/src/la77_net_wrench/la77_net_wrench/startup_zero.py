@@ -103,7 +103,7 @@ def review_limits(model, folder, side):
     return limits
 
 
-def initialize(model, bundle, parameters, cancelled=lambda: False):
+def initialize(model, bundle, parameters, cancelled=lambda: False, force_predictors=None):
     """The site starts unloaded. Only the validated in-memory model is updated."""
     sides = ("left", "right")
     require(model.backend == "numpy" and set(model.models) == set(sides),
@@ -137,6 +137,18 @@ def initialize(model, bundle, parameters, cancelled=lambda: False):
         b = results[side]["candidate_bias_N_Nm"]
         model.models[side]["bias"] = np.asarray(b)
         model.bundle["sides"][side]["model"]["physical"]["bias"] = b
+    if force_predictors:
+        force_bias = {}
+        idx = np.flatnonzero(stamps - stamps[0] < 6_000_000_000)
+        require(len(idx) > 0, "No startup force reference samples")
+        for side in sides:
+            binding = model.bundle["sides"][side]
+            raw = data[idx][:, source.raw_columns[side]] / np.asarray(binding["raw_units_per_N_Nm"])
+            positions = {key: data[idx, col] for key, col in source.position_columns[side].items()}
+            joints = data[idx][:, source.joint_columns[side]]
+            predicted = force_predictors[side].predicted_force(model, positions, joints)
+            force_bias[side] = np.mean(raw[:, :3] - predicted, axis=0).tolist()
+        model.bundle["startup_force_bias"] = force_bias
     end = np.searchsorted(stamps, stamps[0] + 6_000_000_000)
     model.bundle["session_zero"] = dict(window_last_ns=int(stamps[end-1]), source=reader.path.name)
     return identity
