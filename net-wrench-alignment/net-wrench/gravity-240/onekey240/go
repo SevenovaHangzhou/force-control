@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -eo pipefail
+here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if (( $# > 1 )); then echo '用法  ./go [all|check|verify]'; exit 2; fi
+case "${1:-all}" in all|check|verify) ;; *) echo '用法  ./go [all|check|verify]'; exit 2 ;; esac
+cd "$here"
+sha256sum -c --quiet SHA256SUMS
+cd ..
+sha256sum --quiet -c "$here/site.sha256"
+for d in package ready240; do (cd "$d" && sha256sum --quiet -c SHA256SUMS); done
+test ready240/operator.lock -ef ../dual10-v1.0.3/ready240/operator.lock || { echo '操作锁与原入口不一致'; exit 1; }
+if [[ ${1:-all} == verify ]]; then echo 'FILES_OK'; exit 0; fi
+if [[ ${1:-all} == all && ! -t 0 ]]; then echo '需要现场交互终端'; exit 2; fi
+exec env -i HOME="$HOME" USER="$USER" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 bash -ec '
+    source ./env.sh
+    export PYTHONPATH="$1/overlay:$PWD/ready240:$PYTHONPATH"
+    exec python3 -Bu "$1/field.py" "$2"
+' bash "$here" "${1:-all}"

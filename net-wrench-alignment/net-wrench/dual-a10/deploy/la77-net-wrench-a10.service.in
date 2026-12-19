@@ -1,0 +1,29 @@
+[Unit]
+Description=LA77 dual A10 net wrench observation on CPU27
+BindsTo=la77-cpu27.service
+After=la77-cpu27.service
+RequiresMountsFor=@RELEASE@
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=exec
+User=@USER@
+Environment=HOME=@HOME@
+WorkingDirectory=@RELEASE@
+Slice=la77admittance.slice
+AllowedCPUs=27
+CPUAffinity=27
+NoNewPrivileges=yes
+UMask=0077
+ExecStartPre=/usr/local/libexec/la77-cpu27-partition inside
+ExecStart=/bin/bash @RELEASE@/start-a10.sh
+Restart=on-failure
+RestartSec=15s
+RestartPreventExitStatus=73
+KillMode=control-group
+KillSignal=SIGINT
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=multi-user.target

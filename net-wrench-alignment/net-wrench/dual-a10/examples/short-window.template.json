@@ -1,0 +1,12 @@
+{
+  "strategy": "short_window",
+  "strategy_options": {
+    "frames": null,
+    "counter_step": null,
+    "max_gap_s": null,
+    "max_speed_rad_s": null,
+    "max_joint_delta_rad": null,
+    "max_force_std_n": null,
+    "max_torque_std_nm": null
+  }
+}

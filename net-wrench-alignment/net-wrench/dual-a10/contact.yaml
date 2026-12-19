@@ -1,0 +1,24 @@
+/la77_contact_detector:
+  ros__parameters:
+    # Trial settings. Contact observation only, not vacuum or motion authority.
+    motion_node: "/alfa_curobo_motion"
+    # Motion only needs to provide the bool end_Cartesian_motion_is_running.
+    arm_parameter: ""
+    mode_parameter: ""
+    arm: "both"
+    mode: "auto"  # each wrist independently, in base_footprint
+    invert_force_direction: true  # top reaction is +Z in base_footprint
+    side_threshold_n: 8.0
+    top_threshold_n: 8.0
+    direction_check: true  # wrist compression requires -Fz > hypot(Fx, Fy)
+    filter_window_ms: 40.0
+    contact_confirm_ms: 50.0
+    status_topic: "/motion/contact/status"
+    output_topic: "/motion/contact/{side}/seated"
+    publish_hz: 50.0
+    motion_poll_s: 0.1
+    motion_timeout_s: 0.35
+    service_timeout_s: 0.5
+    wrench_timeout_s: 0.03
+    valid_timeout_s: 0.35
+    wrench_node: "/la77_net_wrench"

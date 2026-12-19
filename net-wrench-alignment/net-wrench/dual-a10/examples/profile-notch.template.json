@@ -1,0 +1,12 @@
+{
+  "strategy": "profile",
+  "notch": {
+    "pump_topic": null,
+    "pump_timeout_s": null,
+    "sample_hz": 500,
+    "counter_step": null,
+    "max_jitter_s": null,
+    "quality": null,
+    "frequencies_hz": {"left": [], "right": []}
+  }
+}

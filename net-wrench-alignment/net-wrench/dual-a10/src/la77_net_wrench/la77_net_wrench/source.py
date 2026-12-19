@@ -10,7 +10,8 @@ class SourceFault(RuntimeError):
 
 
 class WristSource:
-    def __init__(self, compensator, *, domain, directory, segment='', age_s=.2, expected_slaves=27):
+    def __init__(self, compensator, *, domain, directory, segment='', age_s=.2, expected_slaves=27,
+                 writer_pid=None, inode=None, created_ns=None):
         self.compensator, self.age_s = compensator, age_s
         self.expected_slaves = expected_slaves
         self.required = ['ethercat_master/link_up', 'ethercat_master/slaves_responding',
@@ -41,6 +42,10 @@ class WristSource:
                 reader.close()
             raise SourceFault(f'Expected one active Runtime-LOG source for domain {domain}, found {len(matches)}')
         self.reader = matches[0]
+        if writer_pid is not None and (self.reader.writer_pid, self.reader.inode,
+                                        self.reader.created_monotonic_ns) != (writer_pid, inode, created_ns):
+            self.reader.close()
+            raise SourceFault('Runtime-LOG writer changed since startup zero')
         self.reader.next = self.reader.head() + 1
         self.columns = np.array([self.reader.fields.index(name) for name in self.required], dtype=np.intp)
         self.index = {name: i for i, name in enumerate(self.required)}
@@ -54,6 +59,7 @@ class WristSource:
                                        for name in compensator.gravity[side].names}
                                  for side in compensator.bundle['sides']}
         self.joint_columns = {}
+        self.velocity_columns = {}
         self.wrist_columns = {}
         for side, binding in compensator.bundle['sides'].items():
             prefix = binding['sensor_name'] + '/'
@@ -62,6 +68,8 @@ class WristSource:
                 self.index[f'ethercat_slave_{binding["ring_position"]}/al_state'])
             self.joint_columns[side] = np.array(
                 [self.position_columns[side][name] for name in binding['joint_names']], dtype=np.intp)
+            self.velocity_columns[side] = np.array(
+                [self.index[name + '/velocity'] for name in binding['joint_names']], dtype=np.intp)
             self.raw_columns[side] = np.array(self.raw_columns[side], dtype=np.intp)
         self.last_seq, self.last_stamp = None, None
         self.counter = {side: None for side in compensator.bundle['sides']}
@@ -123,6 +131,8 @@ class WristSource:
             healthy = last is not None and 0 <= (now_ns - last) / 1e9 <= self.age_s
             output[side] = dict(valid=healthy, reason='' if healthy else 'No fresh independent wrist sample',
                                 stamp_ns=np.asarray([stamps[i] for i in indices], dtype=np.int64),
+                                counters=selected[:, counter_col] if indices else np.empty(0),
+                                velocities=selected.take(self.velocity_columns[side], axis=1) if indices else np.empty((0, 7)),
                                 raw_counts=selected.take(self.raw_columns[side], axis=1) if indices else np.empty((0, 6)),
                                 joints=selected.take(self.joint_columns[side], axis=1) if indices else np.empty((0, 7)),
                                 positions={name: selected[:, col] for name, col in self.position_columns[side].items()} if indices else {})

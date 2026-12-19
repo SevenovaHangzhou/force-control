@@ -1,5 +1,7 @@
 # 双臂 LA77 净力节点
 
+[双十吸嘴 240 姿态重力辨识与录制](gravity-240/) · [现场操作](gravity-240/onekey240/)
+
 [返回净力与贴合全程源码地图](../README.md) · [查看接入差异](../README.md#compatibility)
 
 **双 A10 实测融合版**　[r6 代码与运行说明](dual-a10/) · [版本记录](CHANGELOG.md)。下方为历史工程版本。

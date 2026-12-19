@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Operator launch. All motion requires an interactive RUN after the preflight.
+set -euo pipefail
+mode="${1:-all}"
+if (( $# > 1 )); then echo 'Usage: bash LA77-240.sh [verify|check|all]'; exit 2; fi
+case "$mode" in all|check|verify) ;; *) echo 'Usage: bash LA77-240.sh [verify|check|all]'; exit 2 ;; esac
+if [[ $mode == all && ! -t 0 ]]; then echo '需要现场交互终端'; exit 2; fi
+payload='@PAYLOAD@'
+# Use one interactive SSH session. No stored passwords or automatic confirmation.
+read -r -d '' setup <<'FIELD' || true
+set -eu
+[ "$(hostname)" = @HOSTNAME@ ] && [ "$(id -un)" = @USER@ ] || { echo '目标工控机不匹配'; exit 1; }
+cd "$HOME/Robot_sev/runtime/la77-gravity-toolkit-20261218/dual10-v1.0.4"
+umask 077
+folder=onekey240-direct-v1
+if [ ! -e "$folder" ]; then
+    tmp=$(mktemp -d "$PWD/.onekey-stage-XXXXXXXX")
+    printf '%s' "$data" | base64 -d > "$tmp/payload.tgz"
+    (cd "$tmp" && echo '@ARCHIVE@  payload.tgz' | sha256sum --quiet -c -)
+    mkdir "$tmp/kit"
+    tar -xzf "$tmp/payload.tgz" -C "$tmp/kit"
+    (cd "$tmp/kit" && sha256sum --quiet -c SHA256SUMS)
+    mv -T -n "$tmp/kit" "$folder"
+    unlink "$tmp/payload.tgz"
+    rmdir "$tmp"
+fi
+cd "$folder"
+echo '@SEAL@  SHA256SUMS' | sha256sum --quiet -c -
+exec bash ./go "$mode"
+FIELD
+if [[ $(hostname) == @HOSTNAME@ && $(id -un) == @USER@ ]]; then
+    data="$payload" mode="$mode" exec bash -c "$setup"
+fi
+exec ssh -tt -o ConnectTimeout=10 @SSH_TARGET@ "mode=$mode; data=$payload; $setup"

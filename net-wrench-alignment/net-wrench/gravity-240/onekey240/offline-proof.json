@@ -1,0 +1,58 @@
+{
+  "mode": "Offline path evaluation only",
+  "source": "dual10-v1.0.3/runs/front-05-entry",
+  "source_snapshot_sha256": "f493d0986b486909a5ed9e96b0edccdb9cee845bd8ec586805a7948bf6342276",
+  "real_distance_sha256": "7e21c08b77a44c6e50b48cefcf1c2d47384f8de9efeda60c40ec55c5e4740bc5",
+  "native_stop_sha256": "f97cd3f85e388a4c2bf128956b3c80312a1ed59b47dfa8a84709e7625cdfd8ae",
+  "original_single_goal": "JogError 任一TCP单次路径不得超过 100 mm",
+  "entry": {
+    "info": {
+      "position_coefficient_adjustment_rad_m": 0,
+      "distance_mm": 931.3930024556472,
+      "angle_deg": 74.28633072824182,
+      "speed_deg_s": 45,
+      "duration_s": 58.22,
+      "speed_mm_s": 30,
+      "max_path_error_mm": 0.00011449033857587884,
+      "max_orientation_error_deg": 0.000014131629160911636,
+      "arms": [
+        "left",
+        "right"
+      ]
+    },
+    "minimum_stopping_clearance_rad_m": 0.016999694819562067,
+    "minimum_extra_after_hold_tolerance_rad_m": 0.015999694819562066,
+    "arm_mm": 54.17607948031543,
+    "body_mm": 109.76459263467018,
+    "expected_hold": {
+      "right_joint1": -0.6527424496197157,
+      "right_joint2": 1.2686292634513052,
+      "right_joint3": -0.20520641161586223,
+      "right_joint4": 1.6156652649213394,
+      "right_joint5": 0.2371473735742498,
+      "right_joint6": 0.6091278126647589,
+      "right_joint7": -1.5596344924837042,
+      "left_joint1": 0.42105033736852837,
+      "left_joint2": -1.355646391905656,
+      "left_joint3": 0.13101278322312487,
+      "left_joint4": -1.5832597571438363,
+      "left_joint5": -0.36901664212649116,
+      "left_joint6": -0.3800430236727156,
+      "left_joint7": 1.677724310640361,
+      "updown": 3.051804379336151e-7
+    }
+  },
+  "subsequent_scan": {
+    "unique_poses_per_arm": 240,
+    "total_windows_per_arm": 256,
+    "training_unique_poses": 180,
+    "validation_unique_poses": 60,
+    "minimum_sample_mm": {
+      "arm": 44.83852017433458,
+      "body": 42.5014275951766
+    },
+    "moving_s": 174.73999999999972,
+    "hardware_commands_sent": false
+  },
+  "live_execution": false
+}

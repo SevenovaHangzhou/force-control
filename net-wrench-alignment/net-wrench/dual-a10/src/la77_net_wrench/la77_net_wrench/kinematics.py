@@ -47,6 +47,15 @@ class SensorGravity:
                 raise ValueError('Unsupported joint: '+kind)
         self.final_rotation = origin
 
+    def force_base(self, positions, index, force):
+        """Rotate a sensor force into base_footprint at its own sample index."""
+        f = self.final_rotation @ force
+        for name, origin, outer, skew in reversed(self.rotations):
+            angle = positions[name][index]
+            c, s = math.cos(angle), math.sin(angle)
+            f = origin @ (c*f + (1-c)*(outer @ f) + s*(skew @ f))
+        return f
+
     def gravity(self, positions):
         n = len(next(iter(positions.values())))
         gravity = np.zeros((n, 3))

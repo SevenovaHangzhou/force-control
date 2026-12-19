@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import mmap
 import os
+import stat
 import struct
 import numpy as np
 from dataclasses import dataclass
@@ -46,12 +47,26 @@ class RawBatch:
 class ShmReader:
     def __init__(self, path: str | Path):
         self.path = Path(path)
-        with self.path.open("rb") as stream:
+        with open(self.path, "rb", opener=lambda p, flags: os.open(p, flags | os.O_NONBLOCK)) as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size < 320:
+                raise ValueError(f"{path}: incomplete Runtime-LOG header")
+            self.inode = info.st_ino
             self.map = mmap.mmap(stream.fileno(), 0, prot=mmap.PROT_READ)
+        try:
+            self._read_header(path)
+        except Exception:
+            self.map.close()
+            raise
+
+    def _read_header(self, path):
         magic, version, header_size, slot_count, slot_size, field_count, _state, pid, created_rt, created_mono = HEADER.unpack_from(self.map, 0)
         if magic != MAGIC or version != VERSION:
-            self.map.close()
             raise ValueError(f"{path}: not a Runtime-LOG v{VERSION} segment")
+        if (not 0 < pid <= 0x7fffffff or not slot_count or header_size % 8 or slot_size % 8
+                or header_size < 320 + 64 * field_count or slot_size < 24 + 8 * field_count
+                or len(self.map) < header_size + slot_count * slot_size):
+            raise ValueError(f"{path}: invalid Runtime-LOG layout or writer")
         self.header_size, self.slot_count, self.slot_size, self.field_count = header_size, slot_count, slot_size, field_count
         self.writer_pid = pid
         self.created_realtime_ns, self.created_monotonic_ns = created_rt, created_mono
