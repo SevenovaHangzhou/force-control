@@ -1,5 +1,9 @@
 # RPZ 版本记录
 
+## 未发布 · 提前启泵及贴稳开阀候选
+
+[版本核对与离线验证](docs/versions/preseat-a.md) · [接入说明](motion-integration/preseat/README.md)
+
 ## 2026-12-17 · 气泵陷波回放的采样时钟
 
 新增可选的独立样本计数检查、滑窗相位偏差检查及逐帧复位原因。保留原始时间戳和保护输入。现有配置默认沿用原逐帧检查。[配置和验证](docs/versions/pump-clock.md)

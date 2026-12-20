@@ -1,5 +1,7 @@
 # 运控与 RPZ 导纳贴合：ROS 2 接口对接说明
 
+[方案 A 接入候选](alignment-RPZ/motion-integration/preseat/README.md) 复用自主决策启泵，参与侧均贴稳停稳后才开阀。独立于下述 fixed-p/2 入口，未更改回程。
+
 [三份文档索引](README.md) · [RPZ 导纳设计与实现](RPZ导纳_设计与实现.md) · [RPZ 与 Servo 的接口提案](RPZ导纳与Servo_接口对接说明.md)
 
 本页描述常驻执行器的运控业务接口。Servo 侧的 TARGET、STOP_ACK、Q_VERIFIED 等目前是离线回放记录，运控接管只认第 6 节规定的本轮结果和有效计划。
