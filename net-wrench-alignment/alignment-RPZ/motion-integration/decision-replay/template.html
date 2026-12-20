@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LA77 · 双腕前探回放</title>
+<style>
+:root{color-scheme:light dark;--ink:light-dark(#183248,#d9e7ee);--paper:light-dark(#f0f4f7,#10202a);--surface:light-dark(white,#1d303b);--line:light-dark(#d5e0e7,#425969);--green:light-dark(#00766c,#6ce0c7);--orange:light-dark(#b35418,#ffad75)}
+body{background:var(--paper);color:var(--ink);font:15px/1.6 'Microsoft YaHei',sans-serif;margin:0;font-variant-numeric:tabular-nums}main{max-width:1070px;margin:auto;padding:22px}small{color:var(--green);font-weight:600}h1{font-size:25px;margin:6px 0 16px}section,header{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--surface);margin:14px 0}.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}select{color:inherit;background:var(--surface);padding:7px;border:1px solid var(--line);border-radius:6px;font:inherit;max-width:100%}.row>div{flex:1;min-width:148px}strong{display:block;font-size:24px}canvas{width:100%;height:247px;display:block}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:9px;border-bottom:1px solid var(--line)}.scroll{overflow:auto}button{border:0;color:var(--green);background:none;text-decoration:underline;font:inherit;cursor:pointer}tr.sel{background:color-mix(in srgb,var(--green) 10%,transparent)}#readout{font-weight:bold}.muted{font-size:13px;opacity:.83}#detail{scroll-margin:12px}
+</style>
+<main><small>LA77　/　12 月 19 日　/　只读回放</small><h1>真空达标时，腕力还能确认接触吗？</h1>
+<div class="row">
+<label>标记策略　<select id="strategy"><option value="VACUUM_FIRST">真空优先</option><option value="FORCE_FIRST">力控优先</option><option value="FIRST_EVENT">先到先记</option></select></label>
+<label>触发 / 释放　<select id="profile"><option value="original">8 / 8 N　原规则</option><option value="retain">8 / 5 N　滞回</option><option value="trial" selected>6 / 5 N　候选</option><option value="low">5 / 5 N　对照</option></select></label>
+<label>场景　<select id="mode"><option>全部</option><option>顶吸</option><option>侧吸</option></select></label>
+</div>
+<header id="stats" class="row" aria-live="polite"></header>
+<section id="detail"><div class="row"><label>查看　<select id="pick"></select></label><span id="readout"></span></div>
+<canvas id="chart" role="img" aria-label="开阀后相对参考的净力矢量变化模，单位牛顿"></canvas>
+<div id="line" aria-live="polite"></div>
+<div class="muted">虚线为触发阈值，点线为释放阈值。末端竖线为任务事件，橙色竖线为策略标记。前 200 ms 为历史参考窗。曲线已抽稀，判据使用完整样本。</div></section>
+<div class="muted">按首个参与侧开阀时间重新编号。策略只改变回放标记，不改变实测轨迹、泵阀或吸附结果。行程到限保留原结局。</div>
+<section class="scroll"><table><thead><tr><th>轮次 / 臂</th><th>方式 / 箱号</th><th>首次力候选</th><th>结束事件</th><th>事件时力判据</th><th>策略标记</th></tr></thead><tbody id="body"></tbody></table></section></main>
+<script>
+const rows=DATA_HERE;
+const $=s=>document.getElementById(s),ms=t=>t==null?'—':Math.round(t)+' ms';
+let chosen='24l';
+function draw(){
+ const mode=$('mode').value, profile=$('profile').value, strategy=$('strategy').value;
+ const selected=rows.filter(r=>mode==='全部'||r.mode===mode), a=selected.filter(r=>r.vac), st=r=>r.stats[profile];
+ const label=r=>r.idx+' · '+r.arm+'臂 '+r.mode+' '+r.box+' 号箱', status=r=>st(r).now===null?'参考无效':st(r).now?'满足':'未满足';
+ if(!selected.some(r=>r.key===chosen))chosen=selected[0].key;
+ const r=selected.find(r=>r.key===chosen), h=st(r), marker=h[strategy];
+ $('stats').innerHTML=[['真空前或当刻触发',a.filter(r=>st(r).hit!=null).length],['真空当刻仍满足',a.filter(r=>st(r).now).length],['真空当刻未满足或无效',a.filter(r=>!st(r).now).length],['当前策略有标记',a.filter(r=>st(r)[strategy]!=null).length]].map(([k,v])=>'<div>'+k+'<strong>'+v+' / '+a.length+'</strong></div>').join('');
+ $('pick').replaceChildren(...selected.map(x=>new Option(label(x),x.key,false,x.key===chosen)));
+ $('readout').textContent=(r.vac?'真空达标':'行程到限')+' · 力判据'+status(r);
+ $('line').textContent='首次候选 '+ms(h.hit)+'　结束 '+ms(r.end)+'　策略标记 '+ms(marker)+'　末帧 '+r.last.toFixed(2)+' N　参考窗最大变化 '+r.base.toFixed(2)+' N';
+ $('body').innerHTML=selected.map(q=>'<tr class="'+(q===r?'sel':'')+'"><td><button data-key="'+q.key+'">'+q.idx+' · '+q.arm+'</button></td><td>'+q.mode+' / '+q.box+'</td><td>'+ms(st(q).hit)+'</td><td>'+(q.vac?'真空 ':'到限 ')+ms(q.end)+'</td><td>'+status(q)+'</td><td>'+ms(st(q)[strategy])+'</td></tr>').join('');
+ const cv=$('chart'), w=cv.clientWidth, d=devicePixelRatio||1;cv.width=w*d;cv.height=247*d;
+ const c=cv.getContext('2d'); c.scale(d,d); c.font='12px sans-serif';
+ const color=k=>{cv.style.color='var(--'+k+')';return getComputedStyle(cv).color};
+ const [hi,lo]={original:[8,8],retain:[8,5],trial:[6,5],low:[5,5]}[profile];
+ const top=Math.max(10,Math.ceil(Math.max(...r.points.map(p=>p[1]))/5)*5);
+ const X=t=>42+t/r.end*(w-72),Y=n=>212-n/top*178;
+ function path(pts,col,dash=[],width=1){c.strokeStyle=color(col);c.setLineDash(dash);c.lineWidth=width;c.beginPath();for(const p of pts)c.lineTo(X(p[0]),Y(p[1]));c.stroke()}
+ c.fillStyle=color('ink');c.fillText('ΔF (N)',5,19);
+ for(let i=0;i<=5;i++){path([[0,i*top/5],[r.end,i*top/5]],'line');c.fillText(i*top/5,10,Y(i*top/5)+4)}
+ const count=w<480?2:5;
+ for(let i=0;i<=count;i++){let t=i*r.end/count;c.fillText((t/1000).toFixed(2)+' s',X(t)-16,233)}
+ path([[0,hi],[r.end,hi]],'ink',[6,5]); if(lo!==hi)path([[0,lo],[r.end,lo]],'ink',[2,4]);
+ path([[200,0],[200,top]],'line',[4,4]);path(r.points,'green',[],2);
+ path([[r.end,0],[r.end,top]],'ink',[],2);
+ if(marker!=null)path([[marker,0],[marker,top]],'orange',[6,3],3);
+ cv.setAttribute('aria-label',label(r)+' '+$('line').textContent)
+}
+for(const id of ['mode','profile','strategy'])$(id).onchange=draw;
+$('pick').onchange=e=>{chosen=e.target.value;draw()};
+$('body').onclick=e=>{if(e.target.dataset.key){chosen=e.target.dataset.key;draw();$('detail').scrollIntoView()}};
+window.onresize=draw;draw();
+</script></html>
