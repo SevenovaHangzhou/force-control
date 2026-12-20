@@ -11,7 +11,7 @@ python3 -B tools/review_session_zero.py "$A10_PROFILE" "$RUNTIME_URDF" "$OUTPUT_
     --confirmed-unloaded-stationary-warm
 ```
 
-工具仅从 Runtime-LOG 读取新帧。沿用 `tools/prepare_a10.py` 的静止、噪声和计数检查。前 6 秒以原始值减工具重力和重力矩取均值，间隔 1 秒，再用 5 秒同姿态独立样本计算残余合力 RMS、P99 和峰值。旧配置仅提供已匹配的机械模型，不使用历史零偏。输出 `zero-review-*/raw.npz` 和 `review.json`，仅用于复核，不安装标定，不代表其他姿态精度。双 A10 的 profile 启动时会自动生成并复核独立的内存零偏，见[启动采零](README.md#启动采零)。
+工具仅从 Runtime-LOG 读取新帧。沿用 `tools/prepare_a10.py` 的静止、噪声和计数检查。前 4 秒以原始值减工具重力和重力矩取均值，间隔 1 秒，再用 3 秒同姿态独立样本计算残余合力 RMS、P99 和峰值。旧配置仅提供已匹配的机械模型，不使用历史零偏。输出 `zero-review-*/raw.npz` 和 `review.json`，仅用于复核，不安装标定，不代表其他姿态精度。双 A10 的 profile 启动时会自动生成并复核独立的内存零偏，见[启动采零](README.md#启动采零)。
 
 ## 隔离回环
 

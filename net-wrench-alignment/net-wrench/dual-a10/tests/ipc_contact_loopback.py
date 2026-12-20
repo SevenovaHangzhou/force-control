@@ -114,11 +114,11 @@ def review_data(path, profile, tmp, writer):
         assert stamp[0] == summary["first_ns"] and stamp[-1] == summary["last_ns"]
         assert np.all(np.diff(stamp) > 0)
         delta = stamp - stamp[0]
-        # 0.5 s of post-fit recording for lease startup, then 5 s of holdout.
-        mask = (delta >= 6_500_000_000) & (delta < 12_000_000_000)
+        # 0.5 s of post-fit recording for lease startup, then 3 s of holdout.
+        mask = (delta >= 4_500_000_000) & (delta < 8_000_000_000)
         rows = raw["values"][mask][:, [names.index(key) for key in writer.fields]]
         assert len(rows) > 5400 and np.isfinite(rows).all()
-    return bundle, coverage, rows, int(np.count_nonzero(delta[mask] < 7_000_000_000))
+    return bundle, coverage, rows, int(np.count_nonzero(delta[mask] < 5_000_000_000))
 
 
 def run(root, profile, binary, tmp, review=None):

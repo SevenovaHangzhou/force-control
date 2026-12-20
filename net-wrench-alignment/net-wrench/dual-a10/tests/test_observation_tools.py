@@ -146,7 +146,7 @@ class ReviewTest(unittest.TestCase):
             binding = initialize(self.model, "fake.json", {})
             self.assertEqual(binding["writer_pid"], 1)
             self.assertAlmostEqual(self.model.models["left"]["bias"][0], 3.2)
-            self.assertEqual(self.model.bundle["session_zero"]["window_last_ns"], 5999000000)
+            self.assertEqual(self.model.bundle["session_zero"]["window_last_ns"], 3999000000)
             self.assertEqual(source.close.call_count, 3)
 
     def test_reject_movement_or_counter_gap(self):

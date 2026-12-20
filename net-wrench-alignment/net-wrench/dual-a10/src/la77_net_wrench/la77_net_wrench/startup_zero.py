@@ -8,6 +8,13 @@ import numpy as np
 
 from .source import WristSource
 
+# The estimate and review windows are separate. Review samples never enter the
+# bias estimate.
+ESTIMATE_NS = 4_000_000_000
+GAP_NS = 1_000_000_000
+REVIEW_NS = 3_000_000_000
+TOTAL_NS = ESTIMATE_NS + GAP_NS + REVIEW_NS
+
 
 def require(condition, reason):
     if not condition:
@@ -27,7 +34,7 @@ def collect(source, cancelled=lambda: False):
                 require(rows["valid"], side + " stale wrist during startup zero")
             stamps.extend(batch.times_ns)
             values.append(batch.values)
-            if stamps[-1] - stamps[0] >= 12_000_000_000:
+            if stamps[-1] - stamps[0] >= TOTAL_NS:
                 return np.array(stamps, dtype=np.int64), np.vstack(values)
             require(len(stamps) < 15000, "Unexpected source rate")
         time.sleep(0.005)
@@ -51,13 +58,13 @@ def summarize(model, source, stamps, data, side):
     require((np.diff(stamps) > 0).all() and np.diff(times).max() <= source.age_s * 1e9,
             side + " stale wrist during startup zero")
     elapsed = stamps[idx] - stamps[0]
-    fit = elapsed < 6_000_000_000
-    hold = (elapsed >= 7_000_000_000) & (elapsed < 12_000_000_000)
+    fit = elapsed < ESTIMATE_NS
+    hold = (elapsed >= ESTIMATE_NS + GAP_NS) & (elapsed < TOTAL_NS)
     require(
-        5999 <= np.count_nonzero(stamps - stamps[0] < 6_000_000_000) <= 6003,
+        3999 <= np.count_nonzero(stamps - stamps[0] < ESTIMATE_NS) <= 4003,
         "Unexpected RT sampling rate",
     )
-    require(fit.sum() >= 2990 and hold.sum() >= 2490, side + " too few independent samples")
+    require(fit.sum() >= 1990 and hold.sum() >= 1490, side + " too few independent samples")
     raw = data[idx][:, source.raw_columns[side]] / np.array(binding["raw_units_per_N_Nm"])
     std = raw[fit].std(axis=0, ddof=1)
     require(std[:3].max() <= 2 and std[3:].max() <= 0.2, side + " unstable zero window")
@@ -114,8 +121,8 @@ def initialize(model, bundle, parameters, cancelled=lambda: False, force_predict
     source = WristSource(model, **args)
     try:
         reader = source.reader
-        print("A10 startup zero: keep both wrists unloaded and stationary for 12 s "
-              "(6 s estimate, 1 s gap, 5 s independent review)", file=sys.stderr, flush=True)
+        print("A10 startup zero: keep both wrists unloaded and stationary for 8 s "
+              "(4 s estimate, 1 s gap, 3 s independent review)", file=sys.stderr, flush=True)
         stamps, data = collect(source, cancelled)
         if "updown/position" in source.index:
             lift = data[:, source.index["updown/position"]]
@@ -139,7 +146,7 @@ def initialize(model, bundle, parameters, cancelled=lambda: False, force_predict
         model.bundle["sides"][side]["model"]["physical"]["bias"] = b
     if force_predictors:
         force_bias = {}
-        idx = np.flatnonzero(stamps - stamps[0] < 6_000_000_000)
+        idx = np.flatnonzero(stamps - stamps[0] < ESTIMATE_NS)
         require(len(idx) > 0, "No startup force reference samples")
         for side in sides:
             binding = model.bundle["sides"][side]
@@ -149,6 +156,6 @@ def initialize(model, bundle, parameters, cancelled=lambda: False, force_predict
             predicted = force_predictors[side].predicted_force(model, positions, joints)
             force_bias[side] = np.mean(raw[:, :3] - predicted, axis=0).tolist()
         model.bundle["startup_force_bias"] = force_bias
-    end = np.searchsorted(stamps, stamps[0] + 6_000_000_000)
+    end = np.searchsorted(stamps, stamps[0] + ESTIMATE_NS)
     model.bundle["session_zero"] = dict(window_last_ns=int(stamps[end-1]), source=reader.path.name)
     return identity

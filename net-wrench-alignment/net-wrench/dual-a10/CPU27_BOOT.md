@@ -37,7 +37,7 @@ ros2 topic echo --once /la77_net_wrench/diagnostics
 ```
 
 - `enabled` 表示已加入开机目标，`active/running` 表示进程在运行，`EffectiveCPUs=27` 表示只允许使用 CPU27。分区检查失败时不在其他核启动。
-- `WAIT_RUNTIME_LOG` 表示等待数据。首次接入或换源时进入 `ZEROING`，约 12 秒后双腕复核通过才进入 `READY` 并开放租约。无人申请时不发布净力。详见[启动采零](README.md#启动采零)。
+- `WAIT_RUNTIME_LOG` 表示等待数据。首次接入或换源时进入 `ZEROING`，约 8 秒后双腕复核通过才进入 `READY` 并开放租约。无人申请时不发布净力。详见[启动采零](README.md#启动采零)。
 - 正常待机和断流由节点内部处理。进程异常退出时 systemd 间隔 15 秒重试。启动脚本持有本部署目录的文件锁，重复启动返回 73，此时排查重复进程。不要删除运行中的锁文件。
 
 ## 停用
