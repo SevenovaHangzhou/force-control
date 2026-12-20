@@ -89,9 +89,11 @@ def run(root, profile, backend):
         assert not acquire.service_is_ready() and not any(data.values())
         (root/"offline").rename(ring)
         print(backend, 'waiting for late writer PASS')
-        pump(10., acquire.service_is_ready)
+        # The production startup-zero window is 8 seconds. Keep the first
+        # assertion inside that window, then wait for the remaining margin.
+        pump(5., acquire.service_is_ready)
         assert not acquire.service_is_ready() and not any(data.values())
-        pump(8., acquire.service_is_ready)
+        pump(6., acquire.service_is_ready)
         assert acquire.service_is_ready() and not any(data.values())
         for i in range(2):
             lease = call(acquire, req)
@@ -127,9 +129,9 @@ def run(root, profile, backend):
         assert not acquire.service_is_ready() and state().get('startup_state')=='ZEROING', state()
         assert not call(release, StreamLease.Request(lease_id=old.lease_id)).accepted
         last = len(data['right'])
-        pump(9., acquire.service_is_ready)
+        pump(5., acquire.service_is_ready)
         assert not acquire.service_is_ready() and len(data['right']) == last
-        pump(8., acquire.service_is_ready)
+        pump(6., acquire.service_is_ready)
         assert acquire.service_is_ready() and len(data['right']) == last
         assert call(acquire, req).accepted
         pump(1.2)
