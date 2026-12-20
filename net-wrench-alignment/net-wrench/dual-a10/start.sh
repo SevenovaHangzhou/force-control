@@ -9,6 +9,10 @@ runtime_urdf=$1
 shift
 build_root=${LA77_BUILD_ROOT:-/tmp/la77-net-wrench-r5-build}
 set +u
+# systemd does not load the interactive ROS environment. Source the ROS
+# distribution before the release overlay so the launcher also works after a
+# real reboot and service restart.
+source /opt/ros/humble/setup.bash
 source "${build_root}/install/setup.bash"
 set -u
 exec ros2 launch la77_net_wrench dual.launch.py runtime_urdf:="${runtime_urdf}" "$@"
