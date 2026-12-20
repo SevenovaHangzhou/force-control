@@ -1,30 +1,16 @@
 """Disabled candidate. Force-control owns no pump or valve writes."""
-import json
 import math
 import time
-from pathlib import Path
-
-STRATEGY = "PRESPIN_AFTER_SEAT"
-CONTROL_WRITES_ALLOWED = False
 
 
 def approved():
-    path = Path(__file__).with_name("preseat.json")
-    cfg = json.loads(path.read_text(encoding="utf-8"))
-    if cfg.get("strategy") != STRATEGY:
-        raise RuntimeError("UNSUPPORTED_PRESEAT_STRATEGY")
-    # Existing Autonomy may wait indefinitely for manual box selection.
-    if (cfg.get("continuous_closed_inlet_approved") is not True
-            or cfg.get("dual_a10_geometry_verified") is not True
-            or not all(isinstance(cfg.get(k), str) and cfg[k].strip()
-                       for k in ("pump_model", "approval_reference", "geometry_reference"))):
-        raise RuntimeError("PRESPIN_NOT_APPROVED")
-    return cfg
+    # Policy files and legacy approvals cannot enable this candidate.
+    raise RuntimeError("PRESEAT_DISABLED")
 
 
 def prespin(rt):
-    # The force-control process must never create a pump permission.
     raise RuntimeError("PUMP_CONTROL_FORBIDDEN_FORCE_CONTROL")
+
 
 def check_plc(msg, now, sides, *, opened=False, since=0):
     if msg is None:
@@ -116,54 +102,4 @@ def seated(session, now, after):
 
 
 def after_final(session):
-    """Disabled. Pump and valve writes stay in the existing control chain."""
-    if not CONTROL_WRITES_ALLOWED:
-        raise RuntimeError("PUMP_VALVE_CONTROL_FORBIDDEN_FORCE_CONTROL")
-    host = session.host
-    ex = host.executor
-    start = host.now_ns()
-    limit = time.monotonic() + ex.policy["stationary_wait_s"]
-    while True:
-        host.check()
-        now = host.now_ns()
-        check_pair(ex)
-        check_plc(ex.rpz_plc, now, session.sides)
-        with session.lock:
-            if seated(session, now, start) and stopped(ex, now, start):
-                break
-        if time.monotonic() >= limit:
-            raise RuntimeError("SEATED_HOLD_TIMEOUT")
-        time.sleep(.005)
-    # Reserve both arms together before concurrent commands. No retry, no auto-release.
-    from concurrent.futures import ThreadPoolExecutor
-    with session.lock:
-        if getattr(session, "rpz_requested", False):
-            raise RuntimeError("DUPLICATE_VALVE_REQUEST")
-        session.rpz_requested = True
-        if session.fault:
-            raise RuntimeError(session.fault)
-    def dispatch(side):
-        host.check()
-        check_pair(ex)
-        if session.fault or not stopped(ex, host.now_ns(), start):
-            raise RuntimeError("LOST_HOLD_BEFORE_VALVE")
-        session._open_valve(side)
-
-    with ThreadPoolExecutor(max_workers=len(session.sides)) as pool:
-        list(pool.map(dispatch, session.sides))
-    if session.fault:
-        raise RuntimeError(session.fault)
-    since = max(session.outcome[s]["valve_opened_ns"] for s in session.sides)
-    deadline = time.monotonic() + host.pressure_timeout_s
-    while True:
-        host.check()
-        if session.fault:
-            raise RuntimeError(session.fault)
-        check_pair(ex)
-        m = ex.rpz_plc
-        if m and m.header.stamp.sec * 10**9 + m.header.stamp.nanosec > since:
-            check_plc(m, host.now_ns(), session.sides, opened=True, since=since)
-            return
-        if time.monotonic() >= deadline:
-            raise RuntimeError("VALVE_PLC_UNCONFIRMED")
-        time.sleep(.005)
+    raise RuntimeError("PUMP_VALVE_CONTROL_FORBIDDEN_FORCE_CONTROL")

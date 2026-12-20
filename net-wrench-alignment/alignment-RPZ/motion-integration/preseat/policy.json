@@ -1,0 +1,7 @@
+{
+  "schema": "rpz-suction-v3",
+  "default": "OBSERVE_ONLY",
+  "strategies": {
+    "OBSERVE_ONLY": {"label": "只读观察"}
+  }
+}

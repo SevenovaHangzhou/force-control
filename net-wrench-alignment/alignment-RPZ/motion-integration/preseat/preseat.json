@@ -1,9 +1,4 @@
 {
   "enabled": false,
-  "strategy": "PRESPIN_AFTER_SEAT",
-  "continuous_closed_inlet_approved": false,
-  "pump_model": "",
-  "approval_reference": "",
-  "dual_a10_geometry_verified": false,
-  "geometry_reference": ""
+  "strategy": "DISABLED"
 }
