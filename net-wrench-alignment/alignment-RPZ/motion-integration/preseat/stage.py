@@ -28,9 +28,7 @@ def stage(motion, autonomy, output):
         if hashlib.sha256(raw).hexdigest() != digest:
             raise ValueError("baseline changed: " + name)
         files[name] = raw.decode()
-    name = "robot_autonomy/core/flows.py"
-    files[name] = replace(files[name], '    ports.rt.set_pump(True, "")',
-                          '    from .rpz_preseat import prespin\n    prespin(ports.rt)', 2)
+    # Do not modify autonomy flows. Force-control never inserts pump or valve writes.
     name = "deployment/admittance_exec.py"
     s = files[name]
     # The cold path must not leave the old CONTACT valve thread reachable.

@@ -39,19 +39,16 @@ class Timing(unittest.TestCase):
 
     def test_closed_default(self):
         rt=Mock()
-        with self.assertRaisesRegex(RuntimeError,"NOT_APPROVED"):
+        with self.assertRaisesRegex(RuntimeError,"PUMP_CONTROL_FORBIDDEN"):
             gate.prespin(rt)
         rt.set_pump.assert_not_called()
 
     @patch.object(gate,"approved")
     def test_owner(self,_):
         rt=Mock(vacuum_enabled=True,pressure_check=True)
-        rt.outputs.return_value={"pump":True}
-        gate.prespin(rt)
-        rt.set_pump.assert_called_once_with(True,"robot_autonomy")
-        rt.outputs.return_value={"pump":False}
-        with self.assertRaisesRegex(RuntimeError,"PUMP_UNCONFIRMED"):
+        with self.assertRaisesRegex(RuntimeError,"PUMP_CONTROL_FORBIDDEN"):
             gate.prespin(rt)
+        rt.set_pump.assert_not_called()
 
     @patch.object(gate,"approved")
     def test_early_valve(self,_):
@@ -60,13 +57,15 @@ class Timing(unittest.TestCase):
             gate.ready(self.s.host,self.s)
 
     def test_pair(self):
-        gate.after_final(self.s)
-        self.assertCountEqual(self.calls,self.s.sides)
+        with self.assertRaisesRegex(RuntimeError,"PUMP_VALVE_CONTROL_FORBIDDEN"):
+            gate.after_final(self.s)
+        self.assertFalse(self.calls)
 
     def test_single(self):
         self.s.sides=("right",)
-        gate.after_final(self.s)
-        self.assertEqual(self.calls,["right"])
+        with self.assertRaisesRegex(RuntimeError,"PUMP_VALVE_CONTROL_FORBIDDEN"):
+            gate.after_final(self.s)
+        self.assertFalse(self.calls)
 
     def test_no_partial(self):
         self.s.outcome["right"]["seated"]=False

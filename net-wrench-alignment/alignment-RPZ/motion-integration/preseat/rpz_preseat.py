@@ -1,10 +1,11 @@
-"""Strategy A integration. Only Autonomy owns pump writes. Motion owns valves."""
+"""Disabled candidate. Force-control owns no pump or valve writes."""
 import json
 import math
 import time
 from pathlib import Path
 
 STRATEGY = "PRESPIN_AFTER_SEAT"
+CONTROL_WRITES_ALLOWED = False
 
 
 def approved():
@@ -22,14 +23,8 @@ def approved():
 
 
 def prespin(rt):
-    approved()
-    if rt.vacuum_enabled is not True or rt.pressure_check is not True:
-        raise RuntimeError("PRESPIN_REQUIRES_REAL_FEEDBACK")
-    # Existing SetEnabled adapter rejects unacknowledged / mismatched outputs.
-    rt.set_pump(True, "robot_autonomy")
-    if rt.outputs().get("pump") is not True:
-        raise RuntimeError("PUMP_UNCONFIRMED")
-
+    # The force-control process must never create a pump permission.
+    raise RuntimeError("PUMP_CONTROL_FORBIDDEN_FORCE_CONTROL")
 
 def check_plc(msg, now, sides, *, opened=False, since=0):
     if msg is None:
@@ -121,7 +116,9 @@ def seated(session, now, after):
 
 
 def after_final(session):
-    """Only after RollingSender.execute returned for the final matched sequence."""
+    """Disabled. Pump and valve writes stay in the existing control chain."""
+    if not CONTROL_WRITES_ALLOWED:
+        raise RuntimeError("PUMP_VALVE_CONTROL_FORBIDDEN_FORCE_CONTROL")
     host = session.host
     ex = host.executor
     start = host.now_ns()
