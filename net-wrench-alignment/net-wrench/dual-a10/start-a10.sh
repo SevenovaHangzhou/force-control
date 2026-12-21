@@ -30,4 +30,4 @@ PY
 exec /bin/bash "$release/start-cpu27.sh" "$runtime_model" \
     bundle:="$profile/compensation.json" model:="$profile/model.urdf" \
     coverage:="$profile/coverage.json" params_file:="$profile/node.yaml" stream_config:="$stream_config" \
-    startup_zero:="$startup_zero"
+    startup_zero:="$startup_zero" q8_precompensate:="${LA77_Q8_PRECOMPENSATE:-false}"

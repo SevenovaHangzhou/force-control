@@ -53,11 +53,14 @@ struct Support {
   bool supported{};
 };
 
+struct Q8;
+
 class Pipeline {
   friend struct OfflineReplay;  // Only the offline harness uses recorded reference boundaries.
  public:
   Pipeline(const YAML::Node &config, int side, double rate);
-  bool process(const Sample &, const Pump &, Output &);
+  // When enabled, run Q8 at the sensor rate in N and Nm, before subtracting load.
+  bool process(const Sample &, const Pump &, Output &, Q8 *pre = nullptr, int plc = -1);
   Vec<3> force_base(const Sample &, const Six &) const;
   void reset();
   void cancel(const char *reason);
