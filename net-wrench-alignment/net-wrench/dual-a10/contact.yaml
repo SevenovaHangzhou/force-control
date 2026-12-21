@@ -7,6 +7,7 @@
     mode_parameter: ""
     arm: "both"
     mode: "auto"  # each wrist independently, in base_footprint
+    trigger_logic: "original"
     invert_force_direction: true  # top reaction is +Z in base_footprint
     side_threshold_n: 8.0
     top_threshold_n: 8.0

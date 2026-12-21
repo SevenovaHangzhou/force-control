@@ -1,0 +1,19 @@
+/la77_contact_detector:
+  ros__parameters:
+    motion_node: "/alfa_curobo_motion"
+    wrench_node: "/la77_net_wrench"
+    trigger_logic: "delta"
+    arm: "both"
+    direction_check: false
+    delta_threshold_n: 8.0
+    reference_ms: 200.0
+    filter_window_ms: 40.0
+    contact_confirm_ms: 50.0
+    status_topic: "/motion/contact/status"
+    output_topic: "/motion/contact/{side}/seated"
+    publish_hz: 50.0
+    motion_poll_s: 0.1
+    motion_timeout_s: 0.35
+    service_timeout_s: 0.5
+    wrench_timeout_s: 0.03
+    valid_timeout_s: 0.35

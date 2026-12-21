@@ -14,6 +14,7 @@ from rclpy.signals import SignalHandlerOptions
 from std_msgs.msg import Bool
 
 from .contact import ARMS, Contact, positive, resolve_motion
+from .contact_delta import DeltaContact
 from .contact_lease import LeaseClient
 from .motion_watch import MotionWatch
 
@@ -24,6 +25,7 @@ class ContactDetector(Node):
         defaults = dict(motion_node='/alfa_curobo_motion', arm_parameter='', mode_parameter='',
                         arm='both', mode='auto', invert_force_direction=True,
                         side_threshold_n=8., top_threshold_n=8., direction_check=True,
+                        trigger_logic='original', reference_ms=200., delta_threshold_n=8.,
                         filter_window_ms=40., contact_confirm_ms=50.,
                         motion_poll_s=.1, motion_timeout_s=.35, service_timeout_s=.5,
                         wrench_timeout_s=.03, valid_timeout_s=.35, publish_hz=50.,
@@ -32,6 +34,9 @@ class ContactDetector(Node):
                         output_topic='/motion/contact/{side}/seated')
         cfg = {k:self.declare_parameter(k, v).value for k,v in defaults.items()}
         self.config = cfg
+        if cfg['trigger_logic'] not in ('original', 'delta'):
+            raise ValueError('trigger_logic must be original or delta')
+        self.delta = cfg['trigger_logic'] == 'delta'
         for key, value in defaults.items():
             if isinstance(value, float) and key not in ('filter_window_ms', 'contact_confirm_ms'):
                 positive(cfg[key], key)
@@ -51,7 +56,7 @@ class ContactDetector(Node):
             for s in ARMS if cfg['arm_parameter'] or cfg['arm'] in (s, 'both')}
         self.status_pub = self.create_publisher(ContactStatus, cfg['status_topic'], 1)
         self.observed = {
-            s: Contact(s, cfg['wrench_timeout_s'], cfg['valid_timeout_s'],
+            s: DeltaContact(s, cfg) if self.delta else Contact(s, cfg['wrench_timeout_s'], cfg['valid_timeout_s'],
                        cfg['invert_force_direction'], direction_check=cfg['direction_check'],
                        filter_window_ms=cfg['filter_window_ms'], contact_confirm_ms=cfg['contact_confirm_ms'])
             for s in ARMS}
@@ -71,7 +76,7 @@ class ContactDetector(Node):
 
     def _validate_update(self, params):
         for param in params:
-            if param.name not in ('side_threshold_n','top_threshold_n'):
+            if self.delta or param.name not in ('side_threshold_n','top_threshold_n'):
                 return SetParametersResult(successful=False, reason='Startup setting')
             try:
                 positive(param.value, param.name)
@@ -96,6 +101,7 @@ class ContactDetector(Node):
         if motion:
             self.status_timer.reset()
         self._reset_observations()
+        self._start_delta_phase()
         self.lease.request(motion[0] if motion else None)
         if (self.lease.key and previous and motion
                 and (previous[1] == 'auto') != (motion[1] == 'auto')):
@@ -116,12 +122,13 @@ class ContactDetector(Node):
             self.destroy_subscription(sub)
         self.subs.clear()
         self._reset_observations()
+        self._start_delta_phase()
         if enabled:
             qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
             self.force_topics = {}
-            if self.motion[1] == 'auto':
+            if not self.delta and self.motion[1] == 'auto':
                 self.force_topics['force_base'] = Vector3Stamped
-            if self.motion[1] != 'auto' or self.config['direction_check']:
+            if self.delta or self.motion[1] != 'auto' or self.config['direction_check']:
                 self.force_topics['external_wrench'] = WrenchStamped
             for arm in self.arms():
                 prefix = self.root+'/'+arm+'/'
@@ -131,6 +138,13 @@ class ContactDetector(Node):
                 self.subs.append(self.create_subscription(
                     Bool, prefix+'source_valid',
                     partial(self._validity, self.generation, arm), 1))
+
+    def _start_delta_phase(self):
+        if not self.delta or not self.motion:
+            return
+        wall_ns, now = time.time_ns(), time.monotonic()
+        for side in self.arms():
+            self.observed[side].phase(True, wall_ns, now)
 
     def arms(self):
         return ARMS if self.motion[0]=='both' else (self.motion[0],)
@@ -162,6 +176,8 @@ class ContactDetector(Node):
                 or not self.lease.key or now >= self.lease.until):
             sample.since_ns = None
             return None
+        if self.delta:
+            return sample.decision(wall_ns, now)
         if sample.mode is None:
             return None
         threshold = self.get_parameter(sample.mode+'_threshold_n').value
