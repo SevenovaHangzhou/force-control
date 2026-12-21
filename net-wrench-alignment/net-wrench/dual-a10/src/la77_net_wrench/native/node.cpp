@@ -562,6 +562,9 @@ class Node final : public rclcpp::Node {
       number("q8_filtered",a.q8.filtered);
       number("q8_published",a.q8_sent);
       number("q8_updates",a.q8.updates);
+      number("q8_background_scans",a.q8.background_scans);
+      number("q8_full_scans",a.q8.full_scans);
+      number("q8_bounded_scans",a.q8.bounded_scans);
       number("q8_hz1",a.q8.bank.hz[0]);
       number("q8_hz2",a.q8.bank.hz[1]);
       number("q8_hz3",a.q8.bank.hz[2]);

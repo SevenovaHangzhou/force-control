@@ -42,13 +42,16 @@ struct Q8 {
   Seven anchor{},off_q{};
   double lift{},off_lift{};
   Six ring[500]{},prev{};
-  double off[102]{};
+  double off[102]{}, spectrum[102]{};
+  Lines snapshot[500]{};
+  int scan_bin{},fast_left{};
+  uint64_t background_scans{},full_scans{},bounded_scans{};
   const char *learning="WAIT";
   const char *execution="WAIT";
   uint64_t updates{},filtered{},gaps{};
   void reset(){
     on=false;mode=-1;last=off_t=0;moving=false;
-    fade=pos=count=still=hold=votes=tick=0;
+    fast_left=scan_bin=fade=pos=count=still=hold=votes=tick=0;
     learning=execution="WAIT"; bank.hz={};
   }
   static bool changed(const Sample&s,const Seven&q,double h){
@@ -60,22 +63,29 @@ struct Q8 {
   // Hann-windowed Goertzel. The input is always unfiltered.
   double power(int k,int len) const {
     const double a=2*std::cos(2*pi*k/fs);
-    static const auto hann=[]{
-      std::array<double,500> w{};
-      for(int i=0;i<500;i++)w[i]=.5-.5*std::cos(2*pi*i/500);
-      return w;
-    }();
     Lines u{},v{};
-    const auto &origin=ago(0);
+
     for(int i=0;i<len;i++){
-      const auto &x=ago(i); double w=hann[i*(500/len)];
+      const auto &x=snapshot[i];
       for(int j=0;j<3;j++){
-        double z=(x[j]-origin[j])*w+a*u[j]-v[j];v[j]=u[j];u[j]=z;
+        double z=x[j]+a*u[j]-v[j];v[j]=u[j];u[j]=z;
       }
     }
     double p=0;
     for(int j=0;j<3;j++)p+=u[j]*u[j]+v[j]*v[j]-a*u[j]*v[j];
     return std::max(0.,p)*16/(len*len);
+  }
+  void capture(int len) {
+    static const auto hann=[]{
+      std::array<double,500> w{};
+      for(int i=0;i<500;i++)w[i]=.5-.5*std::cos(2*pi*i/500);
+      return w;
+    }();
+    for(int i=0;i<len;i++){
+      const auto &x=ago(i);
+      const double w=hann[i*(500/len)];
+      for(int j=0;j<3;j++)snapshot[i][j]=(x[j]-ago(0)[j])*w;
+    }
   }
   bool impulse()const{
     if(count<125)return false;
@@ -91,19 +101,37 @@ struct Q8 {
     return false;
   }
   void learn(const Sample&s){
-    if(!on){
-      if(mode==0 && still>=500 && !hold && !moving && count==500 && tick%250==0){
-        for(int k=19;k<=101;k++)off[k]=power(k,500);
-        off_q=s.q;off_lift=s.lift;off_t=s.stamp;
+    // Full scans are spread across ordinary samples. A transition cancels
+    // unfinished background work, never the filtering bank.
+    if(hold || fade || count<125){scan_bin=0;return;}
+    const bool steady=still>=500 && !moving && count==500;
+    const bool full=steady && ((!on && mode==0) ||
+         (on && off_t && s.stamp-off_t<300000000000LL && !changed(s,off_q,off_lift)));
+    auto &p=spectrum;
+    if(full){
+      if(!scan_bin) {
+        if(tick%(on?50:250))return;
+        capture(500);scan_bin=19;
       }
-      return;
+      const int stop=std::min(102,scan_bin+4);
+      while(scan_bin<stop){p[scan_bin]=power(scan_bin,500);++scan_bin;}
+      if(scan_bin<102)return;
+      scan_bin=0;
+      if(!on){
+        std::copy_n(p,102,off);
+        ++background_scans;off_q=s.q;off_lift=s.lift;off_t=s.stamp;
+        return;
+      }
+      ++full_scans;
+    }else{
+      scan_bin=0;
+      if(!on || tick%(fast_left?25:50))return;
+      ++bounded_scans;
+      const int span=fast_left?125:250;
+      capture(span);
+      for(int k=20;k<100;++k)
+        if((k>=36&&k<=43)||(k>=75&&k<=83)||k%5==0)p[k]=power(k,span);
     }
-    if(hold || fade || count<250)return;
-    const bool full=still>=500 && !moving && count==500 && off_t && s.stamp-off_t<300000000000LL
-        && !changed(s,off_q,off_lift);
-    double p[102]{};
-    if(full)for(int k=19;k<=101;k++)p[k]=power(k,500);
-    else for(int k=20;k<=99;k+=1)if((k>=34&&k<=45)||(k>=72&&k<=86)||k%5==0)p[k]=power(k,250);
     std::array<double,81> noise{};
     int n=0;
     for(int k=20;k<=100;k++)if(full || (k%5==0 && k!=40 && k!=80 && k!=100))noise[n++]=p[k];
@@ -151,13 +179,15 @@ struct Q8 {
     if(!last || tick%250==0)phase=s.stamp-s.counter*1000000;
     bool was=on;on=plc&4;
     if(!last){anchor=s.q;lift=s.lift;}
+    if(fast_left)--fast_left;
     if(changed(s,anchor,lift)){
+      if(!moving)fast_left=750;
       anchor=s.q;lift=s.lift;moving=true;still=0;
     }else {still=std::min(still+1,500);if(still>=125)moving=false;}
     if(last)for(int j=0;j<6;j++)if(std::abs(x[j]-prev[j])>(j<3?6.:1.))hold=125;
     prev=x;last=s.stamp;counter=s.counter;
     if(mode!=plc){
-      mode=plc;count=tick=votes=0;
+      mode=plc;scan_bin=count=tick=votes=0;fast_left=750;
       if(!on){fade=0;bank.hz={};}
       else if(!was)bank.init({39.5,79,0},x);
     }
@@ -166,7 +196,7 @@ struct Q8 {
     tick=(tick+1)%1000; if(tick%25==0 && impulse())hold=25;
     if(hold)votes=0;
     learning=hold?"FROZEN":!on?"OFF_REFERENCE":moving?"BOUNDED":"STATIC";
-    if(tick%50==0)learn(s);
+    learn(s);
     if(!on){execution="BYPASS";y=x;return true;}
     execution=fade?"BLEND":"FILTER";
     y=bank.step(x);
