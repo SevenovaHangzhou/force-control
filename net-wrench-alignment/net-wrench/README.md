@@ -1,5 +1,7 @@
 # 双臂 LA77 净力节点
 
+[双 A10 内置 Q8 多频陷波](dual-a10/Q8.md) · [C++ 核心](dual-a10/src/la77_net_wrench/native/q8.hpp) · [离线回归](dual-a10/tests/test_q8.cpp)
+
 [双十吸嘴 240 姿态重力辨识与录制](gravity-240/) · [现场操作](gravity-240/onekey240/)
 
 [返回净力与贴合全程源码地图](../README.md) · [查看接入差异](../README.md#compatibility)

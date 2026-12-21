@@ -6,7 +6,7 @@
   <license>Proprietary</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
   <buildtool_depend>ament_cmake_python</buildtool_depend>
-  <depend>rclcpp</depend><depend>ament_index_cpp</depend><depend>yaml-cpp</depend>
+  <depend>rt_control_interfaces</depend><depend>rclcpp</depend><depend>ament_index_cpp</depend><depend>yaml-cpp</depend>
   <build_depend>python3-dev</build_depend><build_depend>python3-numpy</build_depend>
   <depend>la77_wrench_interfaces</depend><depend>rcl_interfaces</depend>
   <exec_depend>rclpy</exec_depend><exec_depend>ament_index_python</exec_depend>

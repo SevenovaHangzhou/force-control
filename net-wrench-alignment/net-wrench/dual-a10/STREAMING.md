@@ -1,5 +1,7 @@
 # 双腕净力按需服务
 
+[内置 Q8 观察分支](Q8.md) 在净力解算后使用 PLC 实际反馈，单独发布 `external_wrench_q8`。下文的 `notch` 配置控制解算前的固定陷波。启用该配置的腕不再创建 Q8 分支。
+
 适用范围为 ROS 2 Humble 的 `la77_net_wrench` 0.2.0 独立进程。主程序在 CPU27 上常驻。[启动采零](README.md#启动采零)后以 2 Hz 检查数据源，仅在租约有效时连续解算净力。全程只读传感器，无泵阀、电机或 Rolling 写入。
 
 默认 `net_wrench` 使用 rclcpp。Python 负责冷启动校验和后台采零，日常流式解算仍由 C++ 执行。详见 [500 Hz 运行和复测](CPP500.md)。
@@ -19,13 +21,18 @@ flowchart TD
     R[Runtime-LOG 双腕六轴与关节状态] --> S
     S --> V[时间、总线、腕状态校验和计数去重]
     P[泵状态反馈] --> F
-    V --> F[各腕六通道多频陷波或旁路]
+    V --> F[各腕上游固定陷波或旁路]
     F --> M{启动时选定一种算法}
     V -.空载原始均值.-> B
     C -.确认空载静止.-> B
     M -->|short_window| B[短窗零偏和姿态范围检查]
     M -->|profile| A[标定模型补偿]
     A --> O[按源时间限频]
+    D[D 净力解算] --> O
+    M -->|D| D
+    O --> Q[符合条件时进行 Q8 观察滤波]
+    P --> Q
+    Q --> Y[独立 external_wrench_q8]
     B --> O
     O -->|原时间戳 WrenchStamped| C
 ```
@@ -60,7 +67,7 @@ ros2 param set /la77_net_wrench publish_rate_hz 100.0
 
 ## 配置
 
-沿用当前有效的 A10 本机档案、URDF、boot_id、共享内存来源检查。短窗模式也需通过这些启动检查。重建时用 `bash build.sh` 同时构建接口包与节点。按原 CPU27 启动流程设置 `LA77_STREAM_CONFIG` 为 JSON 绝对路径，或使用 launch 参数 `stream_config`。模板中的 null 和空列表必须根据实测填写，禁止当作现场参数。未设置文件时使用 profile，陷波关闭。
+沿用当前有效的 A10 本机档案、URDF、boot_id、共享内存来源检查。短窗模式也需通过这些启动检查。重建时用 `bash build.sh` 同时构建接口包与节点。按原 CPU27 启动流程设置 `LA77_STREAM_CONFIG` 为 JSON 绝对路径，或使用 launch 参数 `stream_config`。模板中的 null 和空列表必须根据实测填写，禁止当作现场参数。未设置文件时使用 profile，上游固定陷波关闭。
 
 - [短窗模板](examples/short-window.template.json)选择 `short_window`。人工确认对应侧已空载、静止且无接触后，使用 `wrench_client --side right --confirm-unloaded` 或调用确认服务。仅取确认后连续的 `frames` 个独立**未滤波**六轴读数的均值，单位换算后从当前六轴数据直接扣除。无二次重力或档案零偏扣减。采集期间逐帧检查关节速度、计数步长、最大时间间隔和分量标准差。恒定接触力无法仅靠方差识别。
 - 首帧七关节实测位置作为锚点。单个关节偏差超过 `max_joint_delta_rad`、样本断档或该侧最后一份租约结束时丢弃短窗零偏。失效后需重新确认，回原位也不会自动恢复。有效期间拒绝再次清零。双侧独立确认。短窗的 `coverage_supported` 表示在零点附近，不能解读为全姿态标定精度。
