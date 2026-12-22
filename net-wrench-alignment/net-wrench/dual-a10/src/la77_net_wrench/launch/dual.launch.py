@@ -17,6 +17,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('runtime_urdf', description='Current composed runtime URDF file, required'),
         DeclareLaunchArgument("stream_config", default_value=""),
+        DeclareLaunchArgument("q8_precompensate", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("startup_zero", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument('params_file', default_value=str(share/'config/node.yaml')),
         DeclareLaunchArgument('bundle', default_value=str(share/'config/compensation.json')),
@@ -30,6 +31,7 @@ def generate_launch_description():
              on_exit=check_exit,
              parameters=[LaunchConfiguration('params_file'),
                          {'stream_config': ParameterValue(LaunchConfiguration('stream_config'), value_type=str),
+                          'q8_precompensate': ParameterValue(LaunchConfiguration('q8_precompensate'), value_type=bool),
                           'startup_zero': ParameterValue(LaunchConfiguration('startup_zero'), value_type=bool),
                           'runtime_urdf_path': LaunchConfiguration('runtime_urdf'),
                           'bundle_path': LaunchConfiguration('bundle'), 'model_path': LaunchConfiguration('model'),

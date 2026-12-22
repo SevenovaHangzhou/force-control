@@ -10,7 +10,7 @@ from .coverage import TrainingSupport
 from .processing import configure
 
 
-def pack_side(model, training, side, pipe):
+def pack_side(model, training, side, pipe, session_torque=False):
     binding = model.bundle['sides'][side]
     names = binding['joint_names']
     gravity = model.gravity[side]
@@ -34,7 +34,14 @@ def pack_side(model, training, side, pipe):
         result['support'] = training.sides[side]
     elif name == WristForceStaticTorque.name:
         fit = strategy.static
-        if fit.kind == 'harmonic':
+        if session_torque:
+            # The native mixed pipeline adds first_moment x gravity to this 3-axis bias.
+            # No pose regression and no second subtraction of the original absolute torque.
+            if binding["model"]["kind"] != "physical" or binding["tool_version"] != "A10":
+                raise ValueError("Session torque requires physical A10")
+            result["static"] = dict(first=physical["first"], bias=physical["bias"][3:],
+                                    anchors=[], alpha=[], factor=-0.5)
+        elif fit.kind == 'harmonic':
             # Fold normalization into the intercept and feature weights.
             weights = fit.coef / fit.scale[:, None]
             weights[0] -= fit.mean @ weights
@@ -84,13 +91,17 @@ def prepare(bundle, model_path, runtime, coverage, stream, directory=None, domai
                                 expected_slaves=int(slaves), age_s=int(age_ns)*1e-9), cancelled,
                                 None if strategy.name == 'profile' else
                                 {side: pipes[side].strategy for side in ('left', 'right')})
+    session_torque = directory is not None and strategy.name == WristForceStaticTorque.name
     startup_bias = model.bundle.get('startup_force_bias', {})
+    if session_torque and phase != 'validate' and set(startup_bias) != {'left','right'}:
+        raise ValueError("Missing new dual A10 force reference")
+    label = 'D-A10-physical-v1' if session_torque else getattr(strategy, 'version', model.bundle.get('assembly_id', ''))
     return dict(startup_source=source, template_id=template_id,
                 strategy=strategy.name, pump_topic=topic or '', timeout=pump.timeout if pump else 0,
                 runtime=runtime_digest,
-                calibration=getattr(strategy, 'version', model.bundle.get('assembly_id', '')),
+                calibration=label,
                 session=str(model.bundle.get('session_zero', {}).get('window_last_ns', '')),
-                sides=[dict(pack_side(model, training, side, pipes[side]),
+                sides=[dict(pack_side(model, training, side, pipes[side], session_torque),
                             reference=startup_bias.get(side, []),
                             startup_reference=bool(startup_bias.get(side)))
                        for side in ('left', 'right')])
