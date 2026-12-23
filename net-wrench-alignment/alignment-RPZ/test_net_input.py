@@ -73,6 +73,34 @@ class Contract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qualify('right',Obj(header=HEADER,status=rows),NOW)
 
+    def test_feedback_contract(self):
+        import sys
+        sys.path.insert(0, str(RT))
+        from rpz_feedback import valid_feedback
+        rows = {'ethercat_master': {'link_up': 1},
+                'ethercat_domain': {'process_data_age_ms': 0}}
+        for s, ring in [('left',18), ('right',26)]:
+            rows['ethercat_slave_'+str(ring)] = {'al_state':8}
+            rows[s+'_wrist_force_sensor'] = {'status_code_raw':0, 'sample_counter_raw':42}
+            for j in range(1,8):
+                rows[s+'_joint'+str(j)] = {'position':1., 'velocity':0.}
+        def msg():
+            return Obj(header=HEADER, joint_names=list(rows),interface_values=[
+                Obj(interface_names=list(r),values=list(r.values())) for r in rows.values()])
+        self.assertTrue(valid_feedback(msg(),NOW))
+        self.assertFalse(valid_feedback(msg(),NOW+30_000_001))
+        self.assertFalse(valid_feedback(msg(),NOW-1))
+        for name,k,value in [('left_joint1','position',float('inf')),
+                              ('right_joint7','velocity',float('nan')),
+                              ('ethercat_slave_26','al_state',4),
+                              ('ethercat_master','link_up',0),
+                              ('left_wrist_force_sensor','status_code_raw',1),
+                              ('right_wrist_force_sensor','sample_counter_raw',.5)]:
+            old=rows[name][k]
+            rows[name][k]=value
+            self.assertFalse(valid_feedback(msg(),NOW))
+            rows[name][k]=old
+
     def test_unique_source(self):
         from admittance_pipeline.net_input import topics
         for count in (1,0,2):

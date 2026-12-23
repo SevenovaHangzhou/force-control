@@ -99,9 +99,23 @@ for side in "${sides[@]}"; do
     states+=("$(python3 "$runtime/check-$side-net.py" "/rpz_direct/$side/alignment" "${discovery_args[@]}")")
 done
 for state in "${states[@]}"; do
-    [[ "$state" == reuse ]] || { echo 'A10 r6 required'; exit 1; }
+    [[ "$state" == reuse ]] || { echo 'Qualified A10 net input required'; exit 1; }
 done
 python3 "$stage/prepare_dual_profiles.py" "$deployment" "$stage/config" "${profile_args[@]}"
+feedback_pid=
+if [[ ${#native[@]} == 0 ]]; then
+    feedback_cfg="$stage/config/dual-execution.json"
+    feedback_mode=$(python3 -B "$stage/rpz_feedback.py" inspect "$feedback_cfg")
+    if [[ "$feedback_mode" == start ]]; then
+        setsid python3 -B "$stage/rpz_feedback.py" start "$feedback_cfg" 8>&- &
+        feedback_pid=$!
+        pids+=("$feedback_pid")
+        python3 -B "$stage/rpz_feedback.py" ready "$feedback_cfg"
+        kill -0 "$feedback_pid"
+    elif [[ "$feedback_mode" != reuse ]]; then
+        exit 1
+    fi
+fi
 setsid bash "$stage/record-rpz-r2.sh" --dual 8>&- &
 pids+=("$!")
 for side in "${sides[@]}"; do
@@ -118,4 +132,9 @@ python3 "$stage/activate_dual_alignment.py" "${sides[@]}"
 setsid python3 -m admittance_pipeline.dual_execution --ros-args \
     -p "config:=$stage/config/dual-execution.json" -p "expect_no_box:=$expect_no_box" 8>&- &
 execution=$!
-wait "$execution"
+if [[ -n "$feedback_pid" ]]; then
+    wait -n -p ended "$feedback_pid" "$execution" || exit 1
+    [[ "$ended" == "$execution" ]] || exit 1
+else
+    wait "$execution"
+fi
