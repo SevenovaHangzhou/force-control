@@ -67,6 +67,13 @@ class Pipeline {
   void set_rate(double rate);
   bool confirm(Ns now, const Pump &);
   Support assess() const;
+  bool qualified(bool startup) const {
+    if (kind!="physical" || tool!="A10" || anchors.empty() || !has_static) return false;
+    return absolute() || (candidate() && startup && startup_reference && force_limit>0 &&
+                          !collecting && !zero && ready);
+  }
+  double disagreement() const { return force_delta; }
+  double agreement_limit() const { return force_limit; }
   bool candidate() const { return name == "D"; }
   bool local() const { return name == "short_window"; }
   bool absolute() const { return name == "profile"; }
@@ -104,6 +111,8 @@ class Pipeline {
   std::array<Vec<3>, 9> wrist{};
   bool has_harmonic{}, has_static{}, mixed{};
   bool startup_reference{};
+  Vec<3> physical_bias{};
+  double force_limit{}, force_delta{};
   Features x{};
   Seven q{};
   Ns origin{}, start{}, first_t{}, last{};

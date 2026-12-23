@@ -35,6 +35,9 @@ def pack_side(model, training, side, pipe, session_torque=False):
     elif name == WristForceStaticTorque.name:
         fit = strategy.static
         if session_torque:
+            # Only the torque branch uses the A10 physical fit directly. The
+            # force branch also needs an independent check against that fit.
+            result['support'] = training.sides[side]
             # The native mixed pipeline adds first_moment x gravity to this 3-axis bias.
             # No pose regression and no second subtraction of the original absolute torque.
             if binding["model"]["kind"] != "physical" or binding["tool_version"] != "A10":
@@ -92,19 +95,25 @@ def prepare(bundle, model_path, runtime, coverage, stream, directory=None, domai
                                 None if strategy.name == 'profile' else
                                 {side: pipes[side].strategy for side in ('left', 'right')})
     session_torque = directory is not None and strategy.name == WristForceStaticTorque.name
-    startup_bias = model.bundle.get('startup_force_bias', {})
+    # A template on disk cannot supply proof of this writer's review.
+    startup_bias = model.bundle.get('startup_force_bias', {}) if session_torque and source else {}
     if session_torque and phase != 'validate' and set(startup_bias) != {'left','right'}:
         raise ValueError("Missing new dual A10 force reference")
     label = 'D-A10-physical-v1' if session_torque else getattr(strategy, 'version', model.bundle.get('assembly_id', ''))
+    sides = []
+    for i, side in enumerate(('left', 'right')):
+        row = pack_side(model, training, side, pipes[side], session_torque)
+        row.update(reference=startup_bias.get(side, []), startup_reference=side in startup_bias)
+        if session_torque and source:
+            row['physical_force_bias'] = model.models[side]['bias'][:3]
+            row['force_limit_N'] = limits[i]['force_N']
+        sides.append(row)
     return dict(startup_source=source, template_id=template_id,
                 strategy=strategy.name, pump_topic=topic or '', timeout=pump.timeout if pump else 0,
                 runtime=runtime_digest,
-                calibration=label,
+                calibration=model.bundle.get('assembly_id', ''), algorithm_id=label,
                 session=str(model.bundle.get('session_zero', {}).get('window_last_ns', '')),
-                sides=[dict(pack_side(model, training, side, pipes[side], session_torque),
-                            reference=startup_bias.get(side, []),
-                            startup_reference=bool(startup_bias.get(side)))
-                       for side in ('left', 'right')])
+                sides=sides)
 
 
 if __name__ == '__main__':

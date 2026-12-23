@@ -1,5 +1,7 @@
 # 净力节点与 RPZ 导纳贴合
 
+[双 A10 净力准入更新](alignment-RPZ/docs/versions/d-a10-contract.md) · 原生 D 和 physical 共用输入质量检查，支持启动复核后常驻发布。RPZ 预接触窗口只核验，不重复扣零。
+
 ## 对接与设计文档
 
 | 读者 | 文档 | 主要内容 |

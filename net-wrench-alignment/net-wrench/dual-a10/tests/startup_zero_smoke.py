@@ -94,7 +94,12 @@ def run(root, profile, backend):
         pump(5., acquire.service_is_ready)
         assert not acquire.service_is_ready() and not any(data.values())
         pump(6., acquire.service_is_ready)
-        assert acquire.service_is_ready() and not any(data.values())
+        assert acquire.service_is_ready()
+        if backend == "native":
+            pump(.35)
+            assert all(data.values()), "resident stream did not start"
+        else:
+            assert not any(data.values())
         for i in range(2):
             lease = call(acquire, req)
             assert lease.accepted, lease.reason
@@ -115,7 +120,12 @@ def run(root, profile, backend):
         assert not acquire.service_is_ready()
         last = len(data["right"])
         pump(2., acquire.service_is_ready)
-        assert acquire.service_is_ready() and len(data["right"]) == last
+        assert acquire.service_is_ready()
+        if backend == "native":
+            pump(.2)
+            assert len(data["right"]) > last
+        else:
+            assert len(data["right"]) == last
         assert not call(release, StreamLease.Request(lease_id=old.lease_id)).accepted
         old = call(acquire, req)
         assert old.accepted
@@ -132,7 +142,12 @@ def run(root, profile, backend):
         pump(5., acquire.service_is_ready)
         assert not acquire.service_is_ready() and len(data['right']) == last
         pump(6., acquire.service_is_ready)
-        assert acquire.service_is_ready() and len(data['right']) == last
+        assert acquire.service_is_ready()
+        if backend == "native":
+            pump(.2)
+            assert len(data["right"]) > last
+        else:
+            assert len(data["right"]) == last
         assert call(acquire, req).accepted
         pump(1.2)
         assert state()['zero_sessions']=='2' and len(data['right']) > last

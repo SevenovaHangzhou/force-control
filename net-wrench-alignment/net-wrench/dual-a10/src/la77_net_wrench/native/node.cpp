@@ -97,7 +97,36 @@ class Node final : public rclcpp::Node {
   std::atomic_bool cancel_zero{false};
   std::future<YAML::Node> zero_job;
   std::string state{"READY"}, detail, template_id;
-  Ns retry_at{};
+  Ns retry_at{}, session_stamp{}, session_deadline{};
+  static constexpr Ns zero_ttl=5400000000000LL;
+  static constexpr Ns fresh_limit=30000000;
+  Ns zero_stamp(const Arm &a) const {
+    return a.pipe->zero ? a.pipe->zero : session_stamp;
+  }
+  bool zero_valid(const Arm &a, Ns now) const {
+    const Ns z=zero_stamp(a);
+    return state=="READY" && fault.empty() && a.pipe->ready && z>0 && z<=now &&
+           now-z<zero_ttl && (!startup || mono()<session_deadline);
+  }
+  bool fresh(const Arm &a, Ns now) const {
+    return source && a.stamp>0 && now>=a.stamp && now-a.stamp<=fresh_limit &&
+           now-a.stamp<=source_cfg.max_age;
+  }
+  bool matched(const Arm &a,int i) const {
+    const auto &p=*a.pipe;
+    return p.tool=="A10" && p.serial==(i?"2640145":"2640142") &&
+           p.frame==std::string(sides[i])+"_ft_sensor_link" && runtime.size()==64 &&
+           !calibration.empty() && p.mass>0 && std::isfinite(p.mass);
+  }
+  void bind_zero() {
+    session_stamp=0;
+    if (session.empty()) { check(!startup,"Missing startup zero timestamp"); return; }
+    check(session.find_first_not_of("0123456789")==std::string::npos,"Invalid zero time");
+    session_stamp=std::stoll(session);
+    const Ns now=clock_ns();
+    check(session_stamp>0 && session_stamp<=now,"Future or missing zero time");
+    session_deadline=mono()+std::max<Ns>(0,zero_ttl-(now-session_stamp));
+  }
   uint64_t zero_attempts{}, zero_sessions{};
   std::unique_ptr<Source> source;
   std::map<std::string,Lease> leases;
@@ -114,7 +143,7 @@ class Node final : public rclcpp::Node {
     const auto &p=(t>=current.t)?current:prior;
     return p.t && t>=p.t && t-p.t<500000000?p.mode:-1;
   }
-  std::string runtime, calibration, session, fault;
+  std::string runtime, calibration, algorithm, session, fault;
   rclcpp::TimerBase::SharedPtr timer, health, diagnostic, watch;
   rclcpp::Subscription<Bool>::SharedPtr feedback;
   rclcpp::Publisher<Diagnostics>::SharedPtr diag;
@@ -149,6 +178,7 @@ class Node final : public rclcpp::Node {
     if (startup) template_id = cfg["template_id"].as<std::string>();
     runtime = cfg["runtime"].as<std::string>();
     calibration = cfg["calibration"].as<std::string>();
+    algorithm = cfg["algorithm_id"].as<std::string>();
     if (!startup) session = cfg["session"].as<std::string>();
     pump.timeout = cfg["timeout"].as<Ns>();
     const bool enable_q8=declare_parameter<bool>("q8_observer",true);
@@ -205,7 +235,7 @@ class Node final : public rclcpp::Node {
     if (startup) {
       state = "WAIT_RUNTIME_LOG";
       watch = create_wall_timer(500ms, [this]{ supervise(); });
-    } else enable_acquire();
+    } else { bind_zero(); enable_acquire(); }
     auto manage = [this](bool remove) {
       return [this,remove](StreamLease::Request::SharedPtr req, StreamLease::Response::SharedPtr out) {
         expire();
@@ -230,7 +260,8 @@ class Node final : public rclcpp::Node {
           return;
         }
         auto &a=arms[m-1];
-        if (a.pipe->absolute()) out->reason="STRATEGY_HAS_NO_TARE";
+        if (startup) out->reason="REQUIRES_DUAL_SESSION_REVIEW";
+        else if (a.pipe->absolute()) out->reason="STRATEGY_HAS_NO_TARE";
         else if (!a.pipe->confirm(clock_ns(),pump)) out->reason="ALREADY_READY_OR_COLLECTING_OR_PUMP_UNKNOWN";
         else {
           a.owner=req->lease_id;
@@ -267,13 +298,17 @@ class Node final : public rclcpp::Node {
     if (zero_job.valid()) zero_job.wait();
   }
   void shutdown_stream() {
+    timer->cancel();
+    source.reset();
+    previous=0;
+    for (auto &a: arms) a.clear();
     leases.clear();
     reconcile();
     validity();
   }
  private:
   void pause(const std::string &next, const std::string &reason) {
-    if (acquire) {
+    if (acquire || source) {
       acquire.reset();
       shutdown_stream();
     }
@@ -283,13 +318,18 @@ class Node final : public rclcpp::Node {
     detail=reason;
   }
   void ready() {
+    // The verified startup session owns the reader. Read leases are advisory.
+    auto reader=Source::open(source_cfg,*arms[0].pipe,*arms[1].pipe);
     enable_acquire();
+    for(auto &a:arms) { a.clear(); a.since=clock_ns(); }
+    source=std::move(reader);
     state="READY";
+    timer->reset();
     detail.clear();
-    RCLCPP_INFO(get_logger(),"Dual A10 zero verified, waiting for leases");
+    RCLCPP_INFO(get_logger(),"Dual A10 resident stream, no read lease required");
   }
   // Only the 2 Hz supervisor touches discovery and calibration. Never block the
-  // executor waiting for the 12 s window or carry a lease across a source change.
+  // executor waiting for the 8 s window or carry a lease across a source change.
   void supervise() {
     if (stop) return;
     SourceConfig current;
@@ -317,6 +357,7 @@ class Node final : public rclcpp::Node {
         std::array<std::unique_ptr<Pipeline>,2> fresh;
         for (int i=0;i<2;++i) fresh[i]=std::make_unique<Pipeline>(result,i,rate);
         session=result["session"].as<std::string>();
+        bind_zero();
         source_cfg=current;
         for (int i=0;i<2;++i) arms[i].pipe=std::move(fresh[i]);
         ++zero_sessions;
@@ -328,13 +369,17 @@ class Node final : public rclcpp::Node {
       return;
     }
     if (current.same_writer(source_cfg)) {
-      if (!acquire) ready();
+      if (!acquire) {
+        try { ready(); }
+        catch (const std::exception &e) { pause("WAIT_RUNTIME_LOG",e.what()); }
+      }
       return;
     }
     if (mono()<retry_at) return;
     pause("ZEROING","collecting and checking both wrists");
     source_cfg.zero_pid=0;
     session.clear();
+    session_stamp=session_deadline=0;
     measuring=current;
     cancel_zero=false;
     ++zero_attempts;
@@ -396,14 +441,14 @@ class Node final : public rclcpp::Node {
         if (a.pipe->collecting) a.pipe->cancel("CONFIRMING_CLIENT_GONE");
         a.owner.clear();
       }
-      if (bool(a.leases)!=bool(count[i])) {
+      if (!startup && bool(a.leases)!=bool(count[i])) {
         changed=true;
         a.clear();
         a.since=clock_ns();
       }
       a.leases=count[i];
     }
-    if (leases.empty()) {
+    if (!startup && leases.empty()) {
       timer->cancel();
       source.reset();
       previous=0;
@@ -433,16 +478,20 @@ class Node final : public rclcpp::Node {
       max_cycles=std::max(max_cycles,source->read());
       for (int i=0; i<2; ++i) {
         auto &a=arms[i];
-        if (!a.leases) continue;
+        if (!startup && !a.leases) continue;
         if (!source->healthy(i,clock_ns())) {
-          if (a.stamp) a.clear();
+          if (a.stamp) {
+            a.clear();
+            a.source_pub->publish(flag(false));
+            a.coverage_pub->publish(flag(false));
+          }
           continue;
         }
         for (size_t j=0; j<source->size[i]; ++j) {
           if (mono()>=expiry) {
             expire();
             if (!source) return;
-            if (!a.leases) break;
+            if (!startup && !a.leases) break;
           }
           const auto &s=source->samples[i][j];
           if (s.stamp<a.since) continue;
@@ -455,13 +504,23 @@ class Node final : public rclcpp::Node {
           bool publish=a.pipe->process(s,pump,o,prefilter ? &a.q8 : nullptr,mode);
           a.valid=a.pipe->ready && (!prefilter || a.q8.last == s.stamp);
           if (prefilter && !a.valid && a.q8.last == 0) ++a.q8_rejected;
-          if (!publish) continue;
+          if (startup) {
+            const Ns now=clock_ns();
+            a.valid=a.valid && zero_valid(a,now) && fresh(a,now) && matched(a,i);
+          }
+          // Withdraw coverage on the first unsupported sample, even between
+          // diagnostics and when the output rate is lower than the input rate.
+          if (a.support.supported && (!a.valid || !a.pipe->assess().supported)) {
+            a.support={};
+            a.coverage_pub->publish(flag(false));
+          }
+          if (!publish || (startup && !a.valid)) continue;
           Ns age=clock_ns()-s.stamp;
           check(age>=0 && age<=source_cfg.max_age, "NET_SAMPLE_EXPIRED");
           if (mono()>=expiry) {
             expire();
             if (!source) return;
-            if (!a.leases) break;
+            if (!startup && !a.leases) break;
           }
           a.max_age=std::max(a.max_age,age);
           a.message.header.stamp=rclcpp::Time(s.stamp);
@@ -508,6 +567,7 @@ class Node final : public rclcpp::Node {
         if (prefilter) a.valid = false;
       }
       a.base_requested = a.base_pub->get_subscription_count() > 0;
+      if (startup && (!zero_valid(a,clock_ns()) || !fresh(a,clock_ns()))) a.valid=false;
       a.support=a.valid ? a.pipe->assess() : Support{};
       a.valid_pub->publish(flag(a.valid));
       a.source_pub->publish(flag(a.valid));
@@ -527,14 +587,24 @@ class Node final : public rclcpp::Node {
       Status d;
       d.name=std::string(get_fully_qualified_name())+"/"+sides[i];
       d.hardware_id=p.serial;
-      bool ok=a.valid && a.support.supported;
+      const Ns now_ns=clock_ns();
+      const bool zero_ok=zero_valid(a,now_ns), recent=fresh(a,now_ns), tool_ok=matched(a,i);
+      const bool data_ok=a.valid && recent && zero_ok && tool_ok && !p.collecting;
+      const Support pose=data_ok ? p.assess() : Support{};
+      const bool covered=data_ok && pose.supported;
+      const bool approved=tool_ok && p.qualified(startup);
+      const bool ok=covered && approved;
       d.level=!fault.empty() ? Status::ERROR : ok ? Status::OK : Status::WARN;
       if (!fault.empty()) d.message=fault;
       else if (state!="READY") d.message=state;
-      else if (!a.leases) d.message="IDLE";
+      else if (!startup && !a.leases) d.message="IDLE";
+      else if (startup && !zero_ok) d.message="ZERO_EXPIRED_OR_INVALID";
+      else if (!tool_ok) d.message="TOOL_MISMATCH";
       else if (!p.ready) d.message=p.status;
       else if (!a.valid) d.message="WAITING_FOR_SAMPLES";
-      else if (p.candidate()) d.message="D_OBSERVATION_ONLY";
+      else if (!recent) d.message="STALE_SAMPLE";
+      else if (!approved) d.message="ALGORITHM_NOT_QUALIFIED";
+      else if (p.candidate() && p.disagreement()>p.agreement_limit()) d.message="D_MODEL_DISAGREEMENT";
       else d.message=ok ? "STREAMING" : "COVERAGE_PENDING_OR_OUTSIDE";
       auto add=[&](const char *k,const std::string &v) {
         diagnostic_msgs::msg::KeyValue kv;
@@ -556,7 +626,18 @@ class Node final : public rclcpp::Node {
       number("max_net_age_ms",a.max_age/1e6);
       number("writer_pid",source ? source->pid : 0);
       number("source_cycles",source ? source->cycles : 0);
-      add("source_valid",boolean(a.valid));
+      add("contract_version","la77.net.v1");
+      add("publication_mode",startup ? "resident" : "on_demand");
+      add("source_valid",boolean(startup ? data_ok : a.valid));
+      add("net_valid",boolean(data_ok));
+      add("zero_valid",boolean(zero_ok));
+      add("data_fresh",boolean(recent));
+      add("tool_model_matched",boolean(tool_ok));
+      add("pose_verified",boolean(covered));
+      add("algorithm_qualified",boolean(approved));
+      add("closed_loop_eligible",boolean(ok));
+      number("zero_ttl_ns",zero_ttl);
+      number("max_sample_age_ns",fresh_limit);
       add("static_only","True");
       add("automatic_tare",boolean(startup));
       add("startup_zero",boolean(startup));
@@ -564,10 +645,12 @@ class Node final : public rclcpp::Node {
       add("startup_detail",detail);
       number("zero_attempts",zero_attempts);
       number("zero_sessions",zero_sessions);
-      add("coverage_supported",boolean(ok));
+      add("coverage_supported",boolean(covered));
       add("force_error_guaranteed","False");
       number("active_leases",a.leases);
       add("strategy",p.name);
+      add("algorithm_id",algorithm);
+      add("zero_mode",startup ? "startup_reviewed" : "external_session");
       number("publish_rate_hz",rate);
       add("tare_state",state=="READY" ? std::string(p.status) : state);
       number("tare_frames",p.n);
@@ -605,19 +688,22 @@ class Node final : public rclcpp::Node {
       add("model_kind",p.candidate() ? p.name : p.kind);
       add("tool_version",p.tool);
       add("calibration_id",calibration);
-      std::string zero=p.zero ? std::to_string(p.zero) : "";
+      std::string zero=zero_stamp(a) ? std::to_string(zero_stamp(a)) : "";
       add("session_zero",p.name=="profile" ? session : zero);
+      add("observation_only",boolean(!approved));
+      number("mass_kg",p.mass);
       if (p.candidate()) {
-        add("observation_only","True");
         add("reference_stamp_ns",zero);
-      } else number("mass_kg",p.mass);
+        if (std::isfinite(p.disagreement())) number("model_disagreement_N",p.disagreement());
+        number("model_agreement_limit_N",p.agreement_limit());
+      }
       if (a.valid) {
         number("source_stamp_ns",a.stamp);
-        if (p.name=="profile") {
-          number("feature_distance",a.support.distance);
-          number("joint_max_distance_rad",a.support.max_joint);
-          number("feature_radius",a.support.radius);
-          number("joint_radius_rad",a.support.joint_radius);
+        if (approved && data_ok) {
+          number("feature_distance",pose.distance);
+          number("joint_max_distance_rad",pose.max_joint);
+          number("feature_radius",pose.radius);
+          number("joint_radius_rad",pose.joint_radius);
         }
       }
       msg.status.push_back(std::move(d));

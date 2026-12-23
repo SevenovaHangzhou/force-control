@@ -19,6 +19,41 @@ def row(side, **override):
 
 
 class Contract(unittest.TestCase):
+    def test_v1_no_lease_no_algorithm_dependency(self):
+        keys = ('net_valid', 'zero_valid', 'data_fresh', 'tool_model_matched',
+                'pose_verified', 'algorithm_qualified', 'closed_loop_eligible')
+        values = dict.fromkeys(keys, 'True')
+        values.update(contract_version='la77.net.v1', startup_state='READY',
+                      zero_ttl_ns=str(TTL_NS), max_sample_age_ns='30000000',
+                      source_stamp_ns=str(NOW-100), active_leases='0', observation_only='False',
+                      model_kind='validated-fixture', bias_owner='internal', automatic_tare='True')
+        def attempt(**kw):
+            return qualify('left', Obj(header=HEADER, status=[row('left', **(values | kw))]),
+                           NOW, 'a'*64, 'fixture')
+        self.assertEqual(attempt()[0], NOW-500)
+        for kind,owner in (("D","D_force_reference"),("physical","r6")):
+            for side in SERIAL:
+                live = values | dict(model_kind=kind,bias_owner=owner,observation_only='False')
+                msg = Obj(header=HEADER,status=[row(side,**live)])
+                self.assertEqual(qualify(side,msg,NOW,'a'*64,'fixture')[0],NOW-500)
+        for key in keys:
+            with self.assertRaises(ValueError):
+                attempt(**{key:'False'})
+        for bad in [dict(contract_version='bad'),dict(coverage_supported='False'),
+                    dict(source_valid='False'),dict(automatic_tare='True',zero_valid='False'),dict(observation_only='True'),
+                    dict(session_zero=str(NOW-TTL_NS)),dict(source_stamp_ns=str(NOW+1)),
+                    dict(startup_state='ZEROING'),dict(zero_ttl_ns=str(TTL_NS+1)),
+                    dict(calibration_id='x'),dict(runtime_model_sha256='b'*64),
+                    dict(session_zero=str(NOW-50000000),source_stamp_ns=str(NOW-31000000)),
+                    dict(model_kind='D',algorithm_qualified='False',active_leases='1')]:
+            with self.assertRaises(ValueError):
+                attempt(**bad)
+        for key in keys:
+            old = values.pop(key)
+            with self.assertRaises(ValueError):
+                attempt()
+            values[key] = old
+
     def test_two_arms_any_order(self):
         msg = Obj(header=HEADER,status=[row('right'),row('left')])
         for side in SERIAL:

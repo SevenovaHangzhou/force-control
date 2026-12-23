@@ -1,8 +1,8 @@
-# 双腕净力按需服务
+# 双腕净力常驻与按需服务
 
 [内置 Q8 观察分支](Q8.md) 在净力解算后使用 PLC 实际反馈，单独发布 `external_wrench_q8`。下文的 `notch` 配置控制解算前的固定陷波。启用该配置的腕不再创建 Q8 分支。
 
-适用范围为 ROS 2 Humble 的 `la77_net_wrench` 0.2.0 独立进程。主程序在 CPU27 上常驻。[启动采零](README.md#启动采零)后以 2 Hz 检查数据源，仅在租约有效时连续解算净力。全程只读传感器，无泵阀、电机或 Rolling 写入。
+[D 与物理模型的统一接入规则](../../alignment-RPZ/docs/versions/d-a10-contract.md)。原生 D 和 profile 在启动复核通过后常驻发布，读者可直接订阅。仅未启用启动采零的兼容模式按租约启停。净力节点不写泵阀或运动。
 
 默认 `net_wrench` 使用 rclcpp。Python 负责冷启动校验和后台采零，日常流式解算仍由 C++ 执行。详见 [500 Hz 运行和复测](CPP500.md)。
 
@@ -10,12 +10,12 @@
 
 ```mermaid
 flowchart TD
-    Z[双 A10 profile 启动] --> T[等待唯一新鲜数据源]
+    Z[双 A10 原生 D 或 profile] --> T[等待唯一新鲜数据源]
     T --> W[5 秒估计 零偏固定后间隔 1 秒 再复核 2 秒]
-    W -->|双腕通过| L
+    W -->|双腕通过| S
     W -->|失败| T
-    L -->|换源 撤销旧租约| T
-    C[客户端] -->|申请、续约、释放| L[按侧管理租约]
+    S -->|换源并撤销旧租约| T
+    C[兼容模式客户端] -->|按需申请| L[按侧管理租约]
     L -->|第一份有效租约| S[从当前写入位置开始读取]
     L -->|所有租约结束| I[停采并释放共享内存]
     R[Runtime-LOG 双腕六轴与关节状态] --> S
@@ -39,22 +39,22 @@ flowchart TD
 
 ## 客户端接入
 
-`startup_zero=true` 时，采零完成前不开放 `acquire`。通过后诊断上报 `startup_zero=True`、`automatic_tare=True` 和本次估计窗口结束时间 `session_zero`。共享内存路径、inode、写入进程 PID 或创建时间变化后重新采零。8 N 贴合判断按有效净力工作。旧 RPZ 的独立资格检查要求 `automatic_tare=False`，启动采零档案不通过该项，不要把贴合消息用于替代这项检查。
+原生启动采零会发布 automatic_tare=True。它描述启动方式。新版 RPZ 检查完整的 la77.net.v1 资质。旧版无版本号的输入仍按旧契约校验。
 
-服务前缀为 `/la77_net_wrench`，接口包为 `la77_wrench_interfaces`。先订阅所需侧，再申请。观察数据使用共享话题，同侧客户端共享计算结果、频率和短窗零偏。租约只管理采集生命周期，不隔离话题访问。
+接口前缀为 /la77_net_wrench。以下租约在常驻模式可选，在按需模式用于管理采集生命周期。
 
 | 服务 | 请求 | 成功语义 |
 |---|---|---|
 | `acquire` · AcquireStream | 随机会话 ID `client_id`、`side` 取 left、right 或 both | 返回 `lease_id`、`ttl_ms`、`strategy`、`publish_rate_hz`。相同 ID 和侧别重试复用租约 |
 | `renew` · StreamLease | `lease_id` | 从本次续约重新计时，过期后需重新申请 |
-| `release` · StreamLease | `lease_id` | 该侧最后一份租约释放后停算并清除短窗状态。另一侧可以继续 |
-| `confirm_unloaded` · ConfirmUnloaded | `lease_id`、单侧 `side`、`unloaded_and_static=true` | 短窗或 D 的参考开始采集。等待诊断 `tare_state=READY` 及新鲜净力后使用 |
+| release · StreamLease | lease_id | 仅按需模式在最后一份租约释放后停采 |
+| confirm_unloaded · ConfirmUnloaded | 有效租约与现场空载确认 | 仅供旧按需参考。常驻会话禁止单侧修改零偏 |
 
 默认 `lease_ttl_ms=10000`，最多 64 份并发租约。客户端按返回时长的三分之一续约，未续约时用单调时钟自动回收。服务调用超时或 `accepted=false` 时停止使用本次数据并查看 `reason`。数据源故障会撤销全部租约。启用启动采零时，服务恢复后重新申请即可。固定档案模式保持原故障处理逻辑。
 
-主话题 `/la77_net_wrench/{side}/external_wrench` 保持原坐标系、源时间、N 与 N·m、BEST_EFFORT 深度 8。同步查看同侧 `source_valid`、`coverage_supported` 和共享 `/la77_net_wrench/diagnostics`。只订阅、查看诊断或执行 `ros2 topic echo` 均不会启动采集。无租约时仍有低频状态和服务发现。
+主话题 /la77_net_wrench/{side}/external_wrench 保留原坐标系、源时间、N 与 N·m，BEST_EFFORT 深度 8。常驻模式就绪后不依赖读者。下游同时检查同侧有效性、覆盖和诊断。
 
-[双臂贴合判断](CONTACT.md) 使用同侧 `/la77_net_wrench/{side}/force_base`。这条 `geometry_msgs/msg/Vector3Stamped` 只包含基座坐标系 `base_footprint` 下的三轴净力（N），使用与 `external_wrench` 相同的采样时间和同帧关节位置。净力服务约每 100 ms 复核订阅者，只有该侧有租约且有人订阅时才转换并发布。
+[双臂贴合判断](CONTACT.md) 使用同侧 force_base。存在订阅者且净力正在发布时，使用同帧关节角把三轴力变到基座系。
 
 已加载安装环境且服务已启动时，以下示例客户端自动续约，Ctrl+C 时释放。客户端每 0.5 秒打印最新值，话题按节点配置发布。
 
@@ -85,7 +85,7 @@ ros2 param set /la77_net_wrench publish_rate_hz 100.0
 | D | 腕姿模型加空载参考 | 原静态模型 | 启动采零自动建立三轴力参考 |
 D 使用传感器系重力方向及末三关节角的正弦、余弦计算三轴力，并以启动采零或显式空载参考窗口修正三轴力。原生 A10 启动采零路径使用物理重力矩与会话偏置，关闭启动采零时使用原静态力矩模型。保留可选泵陷波，无额外的 r6 重力或零偏扣减。
 
-**参考采集**　生产入口的 D 在首次接入和换源时自动使用 8 秒启动采零结果。若需要在运行中刷新，可在静止、空载、无接触时调用 `confirm_unloaded`。
+原生 D 在首次接入和换源时使用 8 秒双腕启动复核。下述 2 秒参考流程仅适用于未开启启动采零的按需模式，不授予闭环资格。
 
 ```bash
 ros2 run la77_net_wrench wrench_client --side right --confirm-unloaded
@@ -93,7 +93,7 @@ ros2 run la77_net_wrench wrench_client --side right --confirm-unloaded
 
 沿用辨识扫描的 2 秒采集时长、关节速度和位置跨度、升降跨度及 0.2 秒反馈时限，独立样本计数步长为原记录的 2。首次参考窗口只初始化。重新确认时该窗口继续用旧参考计算，成功后从下一个样本起更新。运动、计数中断、确认方离开或已配置的泵状态变化会取消本次采参考。源失效或该侧租约全部结束时清除参考。未确认空载时请勿使用确认命令，静止检查无法识别恒定外力。
 
-**部署和诊断**　保留当前 A10 档案、会话及运行模型检查。读取 `abcd.archive` 指向的原始 ZIP，路径相对于配置文件。模型文件 `local-models/ABCD-20261218-v1.zip` 仅保留本地，另行部署时需随配置放置。仅解析三份经过 SHA-256 校验的 JSON。模型摘要、绑定或系数不匹配会拒绝启动。参考诊断 `strategy`、`tare_state` 和 `reference_stamp_ns`。冻结包标明离线候选，沿用原观测话题，标记 `observation_only=True`、`coverage_supported=False`，不沿用原 r6 的 RPZ 闭环资格。
+部署须提供与 stream.json 匹配的本地 ABCD 冻结包，校验三份 JSON 摘要和模型绑定。旧按需 D 保留观测用途。原生启动版 D 的闭环条件见[D 与物理模型的统一接入规则](../../alignment-RPZ/docs/versions/d-a10-contract.md)。
 
 **验证范围**　使用 `scan-20261218-182512` 原轮记录逐窗口对照，按原始标记保留每个参考窗口的全部样本，未开启泵陷波。D 共 510 个双臂窗口。逐行核对六轴均值、合力与合力矩的 RMS 和峰值，最大绝对数值差统一按保守上界 5.08 × 10⁻¹³ 记录。在线参考用配置时长，录制时的窗口末尾可能额外包含数帧。结果是同一轮离线回放，不能替代新的跨开机实机验证。
 

@@ -90,13 +90,22 @@ Pipeline::Pipeline(const YAML::Node &cfg, int side, double rate) {
   if (startup_reference) {
     const auto r = a["reference"];
     check(mixed && r && r.size() == 3, "Invalid startup D reference");
-    for (int i = 0; i < 3; ++i) offset[i] = r[i].as<double>();
+    const auto ref = vec<3>(r);
+    for (int i = 0; i < 3; ++i) offset[i] = ref[i];
+    if (a["physical_force_bias"] && a["force_limit_N"]) {
+      physical_bias = vec<3>(a["physical_force_bias"]);
+      force_limit = a["force_limit_N"].as<double>();
+      check(std::isfinite(force_limit) && force_limit > 0, "Invalid D force agreement limit");
+    }
   }
   if (const auto c = a["support"]) {
+    check(c.size()==4 && c[0].size()>=2 && c[0].size()==c[1].size(), "Invalid support pairs");
     for (size_t i = 0; i < c[0].size(); ++i)
       anchors.push_back({vec<17>(c[0][i]), vec<7>(c[1][i])});
     radius = c[2].as<double>();
     joint_radius = c[3].as<double>();
+    check(std::isfinite(radius) && radius>=0 && std::isfinite(joint_radius) && joint_radius>=0,
+          "Invalid support radius");
   }
   if (!absolute()) {
     const auto l = a["limits"];
@@ -181,16 +190,25 @@ void Pipeline::predict(const Sample &s, Six &load) {
 }
 
 Support Pipeline::assess() const {
-  if (local() || candidate()) return {0,0,0,0,local()};
+  if (local()) return {0,0,0,0,true};
+  if (anchors.empty() || (mixed && !qualified(true))) return {};
+  bool paired = false;
   double fd = std::numeric_limits<double>::infinity(), jd = fd;
   for (const auto &a : anchors) {
-    fd = std::min(fd, squared(x, a.x));
+    const auto f2 = squared(x, a.x);
+    if (!std::isfinite(f2)) return {};
+    fd = std::min(fd, f2);
     double d = 0.;
     for (int j = 0; j < 7; ++j) d = std::max(d, std::abs(q[j]-a.q[j]));
     jd = std::min(jd, d);
+    paired |= f2 <= radius*radius && d <= joint_radius;
   }
   fd = std::sqrt(fd);
-  return {fd, jd, radius, joint_radius, fd <= radius && jd <= joint_radius};
+  // On D, require both distances to pass at the same physical anchor.
+  // Model disagreement depends on posture only, never on contact force.
+  const bool covered = mixed ? paired && force_delta<=force_limit
+                             : fd<=radius && jd<=joint_radius;
+  return {fd, jd, radius, joint_radius, covered};
 }
 
 void Pump::update(Ns stamp, int value) {
@@ -253,6 +271,7 @@ bool Pipeline::take(Ns stamp) {
   return true;
 }
 void Pipeline::reset() {
+  force_delta = std::numeric_limits<double>::infinity();
   ready = absolute() || startup_reference;
   collecting = false;
   n = zero = 0;
@@ -372,6 +391,14 @@ bool Pipeline::process(const Sample &s, const Pump &pump, Output &o, Q8 *pre, in
       if (collecting) collect(s, pump, o);
       if (!was_ready) return false;
       for (int j = 0; j < 3; ++j) o.load[j] += previous[j];
+      if (force_limit>0) {
+        double sum=0;
+        for (int j=0;j<3;++j) {
+          const double diff=o.load[j] - (mass*gravity*x[j] + physical_bias[j]);
+          sum+=diff*diff;
+        }
+        force_delta=std::sqrt(sum);
+      }
     }
   }
   for (int j = 0; j < 6; ++j) {

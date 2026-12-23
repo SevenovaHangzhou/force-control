@@ -96,7 +96,10 @@ def test_local(work, fixture):
         done=release.call_async(StreamLease.Request(lease_id=req.result().lease_id))
         spin(.5,0,done.done)
         assert done.done() and done.result().accepted
-        print("PASS lease, no PLC, bypass, prefilter, stale PLC, recovery and release")
+        after = [len(seen[s]) for s in SIDES]
+        spin(.4,0)
+        assert all(len(seen[s])>after[i]+60 for i,s in enumerate(SIDES))
+        print("PASS resident after release, lease, no PLC, bypass, prefilter, stale PLC, recovery and release")
     finally:
         proc.terminate()
         proc.wait(timeout=5)

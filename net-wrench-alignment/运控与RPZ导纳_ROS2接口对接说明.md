@@ -1,5 +1,7 @@
 # 运控与 RPZ 导纳贴合：ROS 2 接口对接说明
 
+[双 A10 净力准入更新](alignment-RPZ/docs/versions/d-a10-contract.md) · 原生 D 和 physical 共用输入质量检查，支持启动复核后常驻发布。RPZ 预接触窗口只核验，不重复扣零。
+
 **fixed-p/2 交接约定**　同一任务只处理首个终态。FAILED、ENDED、PARTIAL 或独立复核失败均结束本次交接，迟到的成功结果不能恢复授权。REJECTED、STOP_PENDING 不触发领取。复核期间可撤销，返回轨迹前再次检查结果新鲜度、计划和路径许可期限。
 
 [方案 A 接入候选](alignment-RPZ/motion-integration/preseat/README.md) 当前停用，不允许自主启泵或新增泵阀权限。独立于下述 fixed-p/2 入口，未更改回程。

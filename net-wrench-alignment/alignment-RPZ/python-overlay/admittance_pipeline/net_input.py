@@ -31,20 +31,49 @@ def qualify(side, msg, now, model=None, calibration=None):
     row, = [s for s in msg.status if s.name == ROOT + "/" + side]
     data = {v.key: v.value for v in row.values}
     stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
+    # A V1 producer certifies the algorithm. Never infer authority from its name.
+    if (len(data) != len(row.values) or row.hardware_id != SERIAL[side]
+            or not 0 < stamp <= now or now-stamp > 1_500_000_000):
+        raise ValueError("NET_IDENTITY_OR_TIME")
+    if "contract_version" in data:
+        if data["contract_version"] != "la77.net.v1":
+            raise ValueError("NET_UNKNOWN_VERSION")
+        for key in ("net_valid", "zero_valid", "data_fresh", "tool_model_matched",
+                    "pose_verified", "algorithm_qualified", "closed_loop_eligible"):
+            if data.get(key) != "True":
+                raise ValueError("NET_NOT_READY:" + key)
+        if (data.get("observation_only") != "False"
+                or data.get("startup_state") != "READY"
+                or int(data["zero_ttl_ns"]) != TTL_NS
+                or not 0 < int(data["max_sample_age_ns"]) <= 30_000_000):
+            raise ValueError("NET_POLICY")
+    else:
+        # Only genuine legacy messages may use the old profile checks.
+        if (any(k in data for k in ("algorithm_qualified", "closed_loop_eligible",
+                                    "net_valid", "pose_verified", "publication_mode"))
+                or data.get("observation_only", "False") != "False"
+                or data["model_kind"] != "physical" or data["automatic_tare"] != "False"
+                or data["bias_owner"] != "r6" or not 0 < float(data["mass_kg"]) < float("inf")):
+            raise ValueError("R6_UNQUALIFIED")
     zero = int(data["session_zero"])
-    if not (len(data) == len(row.values) and row.level in (b'\x00', 0)
-            and row.hardware_id == SERIAL[side] and data["tool_version"] == "A10"
-            and data["model_kind"] == "physical" and data["automatic_tare"] == "False"
+    if "contract_version" in data:
+        sample = int(data["source_stamp_ns"])
+        if not zero <= sample <= stamp or stamp-sample > int(data["max_sample_age_ns"]):
+            raise ValueError("NET_STALE_AT_SOURCE")
+    if not (row.level in (b'\x00', 0) and data["tool_version"] == "A10"
             and data["source_valid"] == data["coverage_supported"] == "True"
-            and data["bias_owner"] == "r6" and data["calibration_id"]
-            and int(data["writer_pid"]) > 0 and 0 < float(data["mass_kg"]) < float('inf')
-            and 0 <= now-stamp <= 1_500_000_000 and 0 < zero <= stamp
-            and now-zero < TTL_NS and len(data["runtime_model_sha256"]) == 64
+            and data["calibration_id"] and int(data["writer_pid"]) > 0
+            and 0 < zero <= stamp and now-zero < TTL_NS
+            and len(data["runtime_model_sha256"]) == 64
             and all(c in '0123456789abcdef' for c in data['runtime_model_sha256'])
             and (model is None or model == data["runtime_model_sha256"])
             and (calibration is None or calibration == data["calibration_id"])):
-        raise ValueError("R6_UNQUALIFIED")
-    return (zero, data["writer_pid"], data["calibration_id"], data["runtime_model_sha256"])
+        raise ValueError("NET_UNQUALIFIED")
+    identity = (zero, data["writer_pid"], data["calibration_id"], data["runtime_model_sha256"])
+    if "contract_version" in data:
+        # A different estimator must not inherit the previous estimator's active session.
+        return identity + (data["contract_version"], data["model_kind"], data.get("algorithm_id", ""))
+    return identity
 
 
 def check_profile(side, p):

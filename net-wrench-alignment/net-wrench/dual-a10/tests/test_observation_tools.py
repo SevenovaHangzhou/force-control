@@ -77,11 +77,11 @@ class ReceiverTest(unittest.TestCase):
 
 class ReviewTest(unittest.TestCase):
     def setUp(self):
-        self.stamps = np.arange(12002, dtype=np.int64) * 1_000_000
+        self.stamps = np.arange(8002, dtype=np.int64) * 1_000_000
         self.values = np.zeros((len(self.stamps), 14))
         self.values[:, 7] = np.arange(len(self.stamps)) // 2 * 2
         self.values[:, 8] = 32000
-        self.values[7000:, 8] += 7250
+        self.values[6000:, 8] += 7250
         self.source = SimpleNamespace(
             age_s=0.2,
             joint_columns={"left": list(range(7))},
@@ -104,7 +104,7 @@ class ReviewTest(unittest.TestCase):
         result = self.review()
         self.assertAlmostEqual(result["candidate_bias_N_Nm"][0], 3.2)
         self.assertAlmostEqual(result["review_force_rms_N"], 0.725)
-        self.assertEqual(result["review_samples"], 2500)
+        self.assertEqual(result["review_samples"], 1000)
 
     def test_cancelled_before_first_read(self):
         with self.assertRaisesRegex(ValueError, "cancelled"):
@@ -116,8 +116,8 @@ class ReviewTest(unittest.TestCase):
             self.review()
 
     def test_reject_freeze_in_gap_even_if_total_counts_pass(self):
-        self.values[6100:6900, 7] = self.values[6099, 7]
-        self.values[6900:, 7] -= 800
+        self.values[5100:5900, 7] = self.values[5099, 7]
+        self.values[5900:, 7] -= 800
         with self.assertRaisesRegex(ValueError, "stale wrist"):
             self.review()
 
@@ -146,7 +146,7 @@ class ReviewTest(unittest.TestCase):
             binding = initialize(self.model, "fake.json", {})
             self.assertEqual(binding["writer_pid"], 1)
             self.assertAlmostEqual(self.model.models["left"]["bias"][0], 3.2)
-            self.assertEqual(self.model.bundle["session_zero"]["window_last_ns"], 3999000000)
+            self.assertEqual(self.model.bundle["session_zero"]["window_last_ns"], 4999000000)
             self.assertEqual(source.close.call_count, 3)
 
     def test_reject_movement_or_counter_gap(self):
