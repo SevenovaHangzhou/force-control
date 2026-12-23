@@ -1,4 +1,6 @@
 #include "source.hpp"
+#include "q8.hpp"
+#include <rt_control_interfaces/msg/plc_io_state.hpp>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <geometry_msgs/msg/vector3_stamped.hpp>
@@ -52,6 +54,10 @@ Bool flag(bool b) { Bool v; v.data=b; return v; }
 const char *boolean(bool b) { return b ? "True" : "False"; }
 struct Lease { std::string client; int mask; Ns expiry; };
 struct Arm {
+  Q8 q8;
+  bool observe_q8{};
+  uint64_t q8_sent{}, q8_rejected{};
+  rclcpp::Publisher<Wrench>::SharedPtr q8out;
   std::unique_ptr<Pipeline> pipe;
   std::string owner;
   int leases{};
@@ -76,6 +82,7 @@ struct Arm {
     stamp = 0;
     valid = false;
     support = {};
+    q8.reset();
     pipe->reset();
   }
 };
@@ -84,7 +91,7 @@ struct Arm {
 class Node final : public rclcpp::Node {
   std::array<Arm,2> arms;
   SourceConfig source_cfg;
-  bool startup{};
+  bool startup{}, prefilter{};
   std::array<std::string,5> paths;
   SourceConfig measuring;
   std::atomic_bool cancel_zero{false};
@@ -100,6 +107,13 @@ class Node final : public rclcpp::Node {
   size_t max_cycles{};
   double rate{};
   Pump pump;
+  using Plc=rt_control_interfaces::msg::PlcIoState;
+  rclcpp::Subscription<Plc>::SharedPtr plc;
+  struct Feedback {Ns t{};int mode{-1};} current,prior;
+  int mode_at(Ns t)const{
+    const auto &p=(t>=current.t)?current:prior;
+    return p.t && t>=p.t && t-p.t<500000000?p.mode:-1;
+  }
   std::string runtime, calibration, session, fault;
   rclcpp::TimerBase::SharedPtr timer, health, diagnostic, watch;
   rclcpp::Subscription<Bool>::SharedPtr feedback;
@@ -137,6 +151,24 @@ class Node final : public rclcpp::Node {
     calibration = cfg["calibration"].as<std::string>();
     if (!startup) session = cfg["session"].as<std::string>();
     pump.timeout = cfg["timeout"].as<Ns>();
+    const bool enable_q8=declare_parameter<bool>("q8_observer",true);
+    prefilter = declare_parameter<bool>("q8_precompensate", false);
+    if (enable_q8 || prefilter) plc=create_subscription<Plc>("/plc/io_state",rclcpp::QoS(4).best_effort(),
+      [this](Plc::ConstSharedPtr p){
+        const Ns t=rclcpp::Time(p->header.stamp).nanoseconds(),now=clock_ns();
+        if(t<=0 || t>now || now-t>=500000000 || t<current.t ||
+           !p->connected || !p->data_fresh || !p->pump_output_valid ||
+           !p->left_valve_output_valid || !p->right_valve_output_valid ||
+           count_publishers(plc->get_topic_name())!=1){
+          prior=current=Feedback{};
+          for (auto &a : arms) {
+            a.q8.reset();
+            if (prefilter) a.valid = false;
+          }
+          return;
+        }
+        prior=current; current={t,4*int(p->vacuum_pump_on)+2*int(p->left_solenoid_on)+int(p->right_solenoid_on)};
+      });
     std::string topic = cfg["pump_topic"].as<std::string>();
     if (!topic.empty()) {
       feedback = create_subscription<Bool>(topic,1,[this](Bool::ConstSharedPtr v) {
@@ -146,9 +178,14 @@ class Node final : public rclcpp::Node {
     for (int i=0; i<2; ++i) {
       Arm &a = arms[i];
       a.pipe = std::make_unique<Pipeline>(cfg,i,rate);
+      if (prefilter)
+        check(startup && a.pipe->candidate() && !a.pipe->notch.count && a.pipe->tool=="A10",
+              "Q8 precompensation requires startup_zero, D, A10 and no fixed notch");
       a.message.header.frame_id = a.pipe->frame;
       std::string base = std::string("~/")+sides[i]+"/";
       auto qos = rclcpp::QoS(8).best_effort();
+      if(enable_q8 && !a.pipe->notch.count && a.pipe->tool=="A10")
+        a.q8out=create_publisher<Wrench>(base+"external_wrench_q8",qos);
       a.net = create_publisher<Wrench>(base+"external_wrench",qos);
       a.base_pub = create_publisher<Force>(base+"force_base",qos);
       a.base_force.header.frame_id = "base_footprint";
@@ -411,8 +448,13 @@ class Node final : public rclcpp::Node {
           if (s.stamp<a.since) continue;
           Output o;
           a.stamp=s.stamp;
-          bool publish=a.pipe->process(s,pump,o);
-          a.valid=a.pipe->ready;
+          // The prefilter consumes every independent sample, even at low output rates.
+          const Ns sample_age = clock_ns() - s.stamp;
+          const int mode = prefilter && sample_age >= 0 && sample_age <= 30000000
+                             ? mode_at(s.stamp) : -1;
+          bool publish=a.pipe->process(s,pump,o,prefilter ? &a.q8 : nullptr,mode);
+          a.valid=a.pipe->ready && (!prefilter || a.q8.last == s.stamp);
+          if (prefilter && !a.valid && a.q8.last == 0) ++a.q8_rejected;
           if (!publish) continue;
           Ns age=clock_ns()-s.stamp;
           check(age>=0 && age<=source_cfg.max_age, "NET_SAMPLE_EXPIRED");
@@ -433,6 +475,15 @@ class Node final : public rclcpp::Node {
           }
           if (a.raw) { a.send(a.raw,o.raw); a.send(a.load,o.load); }
           ++a.published;
+          if (prefilter) {
+            // This optional topic mirrors the primary result. Never run two banks.
+            if (a.observe_q8) { a.send(a.q8out,o.net); ++a.q8_sent; }
+          } else if(a.q8out && a.valid && (rate==0 || rate==500) && age<=30000000){
+            Six filtered{};
+            if(a.q8.run(s,o.net,mode_at(s.stamp),filtered) && a.observe_q8){
+              a.send(a.q8out,filtered); ++a.q8_sent;
+            }
+          }else if(a.q8.last)a.q8.reset();
         }
       }
       auto elapsed=mono()-begin;
@@ -451,6 +502,11 @@ class Node final : public rclcpp::Node {
   }
   void validity() {
     for (auto &a : arms) {
+      a.observe_q8=a.q8out && a.q8out->get_subscription_count()>0;
+      if (a.q8.last && clock_ns()-a.q8.last>30000000) {
+        a.q8.reset();
+        if (prefilter) a.valid = false;
+      }
       a.base_requested = a.base_pub->get_subscription_count() > 0;
       a.support=a.valid ? a.pipe->assess() : Support{};
       a.valid_pub->publish(flag(a.valid));
@@ -515,6 +571,30 @@ class Node final : public rclcpp::Node {
       number("publish_rate_hz",rate);
       add("tare_state",state=="READY" ? std::string(p.status) : state);
       number("tare_frames",p.n);
+      add("q8_observer",boolean(bool(a.q8out)));
+      add("q8_precompensate",boolean(prefilter));
+      number("q8_rejected",a.q8_rejected);
+      add("q8_learning",a.q8.learning);
+      add("q8_execution",a.q8.execution);
+      number("q8_quality",Q8::quality);
+      number("q8_plc_mode",mode_at(clock_ns()));
+      number("q8_gaps",a.q8.gaps);
+      number("q8_filtered",a.q8.filtered);
+      number("q8_published",a.q8_sent);
+      number("q8_updates",a.q8.updates);
+      number("q8_background_scans",a.q8.background_scans);
+      number("q8_full_scans",a.q8.full_scans);
+      number("q8_bounded_scans",a.q8.bounded_scans);
+      number("q8_hz1",a.q8.bank.hz[0]);
+      number("q8_hz2",a.q8.bank.hz[1]);
+      number("q8_hz3",a.q8.bank.hz[2]);
+      add("q8_third_state",a.q8.third);
+      number("q8_third_anchor_hz",a.q8.anchor3);
+      number("q8_third_history_hits",a.q8.hits);
+      number("q8_third_confirmed_scans",a.q8.locks);
+      number("q8_third_local_scans",a.q8.follows);
+      number("q8_third_rejected_scans",a.q8.rejects);
+      number("q8_frozen_frames",a.q8.freezes);
       add("notch_state",p.notch.status);
       number("notch_gaps",p.notch.gaps);
       add("notch_frequencies_hz",p.notch.frequencies);

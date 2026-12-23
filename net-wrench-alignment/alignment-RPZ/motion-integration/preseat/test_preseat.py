@@ -39,19 +39,16 @@ class Timing(unittest.TestCase):
 
     def test_closed_default(self):
         rt=Mock()
-        with self.assertRaisesRegex(RuntimeError,"NOT_APPROVED"):
+        with self.assertRaisesRegex(RuntimeError,"PUMP_CONTROL_FORBIDDEN"):
             gate.prespin(rt)
         rt.set_pump.assert_not_called()
 
     @patch.object(gate,"approved")
     def test_owner(self,_):
         rt=Mock(vacuum_enabled=True,pressure_check=True)
-        rt.outputs.return_value={"pump":True}
-        gate.prespin(rt)
-        rt.set_pump.assert_called_once_with(True,"robot_autonomy")
-        rt.outputs.return_value={"pump":False}
-        with self.assertRaisesRegex(RuntimeError,"PUMP_UNCONFIRMED"):
+        with self.assertRaisesRegex(RuntimeError,"PUMP_CONTROL_FORBIDDEN"):
             gate.prespin(rt)
+        rt.set_pump.assert_not_called()
 
     @patch.object(gate,"approved")
     def test_early_valve(self,_):
@@ -60,59 +57,80 @@ class Timing(unittest.TestCase):
             gate.ready(self.s.host,self.s)
 
     def test_pair(self):
-        gate.after_final(self.s)
-        self.assertCountEqual(self.calls,self.s.sides)
-
-    def test_single(self):
-        self.s.sides=("right",)
-        gate.after_final(self.s)
-        self.assertEqual(self.calls,["right"])
-
-    def test_no_partial(self):
-        self.s.outcome["right"]["seated"]=False
-        self.reject()
-
-    def test_stroke(self):
-        self.s.outcome["right"]["end_reason"]="STROKE_LIMIT"
-        self.reject()
-
-    def test_fault(self):
-        self.s.fault="FORCE_INPUT_STALE"
-        self.reject()
-
-    def test_hold_lost(self):
-        self.s.last_sample["left"][1][2]=-7
-        self.reject()
-
-    def test_dup(self):
-        self.s.rpz_requested=True
-        self.reject()
-
-    def test_moving(self):
-        self.joint.velocity[-1]=.01
-        self.reject()
-
-    def test_stale(self):
-        self.plc.data_fresh=False
-        self.reject()
-
-    def test_partial_pump(self):
-        self.s.host.executor.rpz_pair=(1,time.monotonic())
-        self.reject()
-
-    def test_pump_off(self):
-        self.plc.vacuum_pump_on=False
-        self.reject()
-
-    def test_bad_sequence(self):
-        self.state.last_sequence=6
-        self.reject()
-
-    def reject(self):
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError,"PUMP_VALVE_CONTROL_FORBIDDEN"):
             gate.after_final(self.s)
         self.assertFalse(self.calls)
 
+    def test_single(self):
+        self.s.sides=("right",)
+        with self.assertRaisesRegex(RuntimeError,"PUMP_VALVE_CONTROL_FORBIDDEN"):
+            gate.after_final(self.s)
+        self.assertFalse(self.calls)
 
-if __name__=="__main__":
+    def test_no_partial(self):
+        self.s.outcome["right"]["seated"] = False
+        with self.assertRaisesRegex(RuntimeError, "SEAT_REQUIRED:right"):
+            gate.seated(self.s, self.start + 30, self.start)
+
+    def test_stroke(self):
+        self.s.outcome["right"]["end_reason"] = "STROKE_LIMIT"
+        with self.assertRaisesRegex(RuntimeError, "SEAT_REQUIRED:right"):
+            gate.seated(self.s, self.start + 30, self.start)
+
+    def test_fault(self):
+        self.s.fault = "FORCE_INPUT_STALE"
+        with self.assertRaisesRegex(RuntimeError, "FORCE_INPUT_STALE"):
+            gate.seated(self.s, self.start + 30, self.start)
+
+    def test_hold_lost(self):
+        self.s.last_sample["left"][1][2] = -7
+        with self.assertRaisesRegex(RuntimeError, "SEAT_LOST:left"):
+            gate.seated(self.s, self.start + 30, self.start)
+
+    def test_dup(self):
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, "PUMP_VALVE_CONTROL_FORBIDDEN"):
+                gate.after_final(self.s)
+        self.assertFalse(self.calls)
+
+    def test_moving(self):
+        self.joint.velocity[-1] = .01
+        self.assertFalse(gate.stopped(self.s.host.executor, self.start + 30, self.start))
+
+    def test_stale(self):
+        self.plc.data_fresh = False
+        with self.assertRaisesRegex(RuntimeError, "PLC_INVALID"):
+            gate.check_plc(self.plc, self.start, self.s.sides)
+
+    def test_partial_pump(self):
+        self.s.host.executor.rpz_pair = (1, time.monotonic())
+        with self.assertRaisesRegex(RuntimeError, "PUMP_PAIR_UNCONFIRMED"):
+            gate.check_pair(self.s.host.executor)
+
+    def test_pump_off(self):
+        self.plc.vacuum_pump_on = False
+        with self.assertRaisesRegex(RuntimeError, "PLC_INVALID"):
+            gate.check_plc(self.plc, self.start, self.s.sides)
+
+    def test_bad_sequence(self):
+        self.state.last_sequence = 6
+        with self.assertRaisesRegex(RuntimeError, "HOLD_ACK_REQUIRED"):
+            gate.stopped(self.s.host.executor, self.start + 30, self.start)
+
+    def test_no_staging(self):
+        from stage import stage
+        with self.assertRaisesRegex(RuntimeError, "PRESEAT_DISABLED"):
+            stage(None, None, None)
+
+    def test_disabled_entry(self):
+        with self.assertRaisesRegex(RuntimeError, "PRESEAT_DISABLED"):
+            gate.ready(self.s.host, self.s)
+
+    def test_replay_only(self):
+        self.assertTrue(gate.stopped(self.s.host.executor, self.start + 30, self.start))
+        self.assertTrue(gate.seated(self.s, self.start + 30, self.start))
+        self.assertFalse(self.calls)
+
+
+if __name__ == "__main__":
     unittest.main()

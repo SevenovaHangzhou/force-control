@@ -10,9 +10,9 @@ from .source import WristSource
 
 # The estimate and review windows are separate. Review samples never enter the
 # bias estimate.
-ESTIMATE_NS = 4_000_000_000
+ESTIMATE_NS = 5_000_000_000
 GAP_NS = 1_000_000_000
-REVIEW_NS = 3_000_000_000
+REVIEW_NS = 2_000_000_000
 TOTAL_NS = ESTIMATE_NS + GAP_NS + REVIEW_NS
 
 
@@ -41,7 +41,7 @@ def collect(source, cancelled=lambda: False):
     raise TimeoutError("Incomplete Runtime-LOG capture")
 
 
-def summarize(model, source, stamps, data, side):
+def summarize(model, source, stamps, data, side, predictor=None):
     # Same static and raw noise checks as tools/prepare_a10.py.
     binding = model.bundle["sides"][side]
     require(binding["model"]["kind"] == "physical", "Expected dual A10 physical profile")
@@ -61,10 +61,10 @@ def summarize(model, source, stamps, data, side):
     fit = elapsed < ESTIMATE_NS
     hold = (elapsed >= ESTIMATE_NS + GAP_NS) & (elapsed < TOTAL_NS)
     require(
-        3999 <= np.count_nonzero(stamps - stamps[0] < ESTIMATE_NS) <= 4003,
+        4999 <= np.count_nonzero(stamps - stamps[0] < ESTIMATE_NS) <= 5003,
         "Unexpected RT sampling rate",
     )
-    require(fit.sum() >= 1990 and hold.sum() >= 1490, side + " too few independent samples")
+    require(fit.sum() >= 2490 and hold.sum() >= 990, side + " too few independent samples")
     raw = data[idx][:, source.raw_columns[side]] / np.array(binding["raw_units_per_N_Nm"])
     std = raw[fit].std(axis=0, ddof=1)
     require(std[:3].max() <= 2 and std[3:].max() <= 0.2, side + " unstable zero window")
@@ -75,10 +75,17 @@ def summarize(model, source, stamps, data, side):
     bias = unloaded[fit].mean(axis=0)
     # No values from the holdout enter the session bias. No old bias is applied.
     residual = unloaded[hold] - bias
+    # Validate the actual D force predictor, using unique wrist samples only.
+    # The torque reference remains fixed for the lifetime of this writer.
+    if predictor is not None:
+        force_delta = raw[:, :3] - predictor.predicted_force(model, positions, joints[idx])
+        force_bias = force_delta[fit].mean(axis=0)
+        residual[:, :3] = force_delta[hold] - force_bias
     force = np.linalg.norm(residual[:, :3], axis=1)
     torque = np.linalg.norm(residual[:, 3:], axis=1)
     require(np.isfinite(residual).all(), side + " invalid residual")
     return {
+        "force_reference": force_bias.tolist() if predictor is not None else None,
         "zero_samples": int(fit.sum()),
         "review_samples": int(hold.sum()),
         "max_joint_span_deg": span,
@@ -122,12 +129,14 @@ def initialize(model, bundle, parameters, cancelled=lambda: False, force_predict
     try:
         reader = source.reader
         print("A10 startup zero: keep both wrists unloaded and stationary for 8 s "
-              "(4 s estimate, 1 s gap, 3 s independent review)", file=sys.stderr, flush=True)
+              "(5 s estimate, 1 s gap, 2 s independent review)", file=sys.stderr, flush=True)
         stamps, data = collect(source, cancelled)
         if "updown/position" in source.index:
             lift = data[:, source.index["updown/position"]]
             require(np.ptp(lift) <= 0.001, "Lift moved during startup zero")
-        results = {s: summarize(model, source, stamps, data, s) for s in sides}
+        results = {s: summarize(model, source, stamps, data, s,
+                                force_predictors[s] if force_predictors is not None else None)
+                   for s in sides}
         for side, result in results.items():
             f, m = result["review_force_peak_N"], result["review_torque_peak_Nm"]
             print(f"{side} independent peaks {f:.3f} N, {m:.4f} Nm", file=sys.stderr)
@@ -145,17 +154,11 @@ def initialize(model, bundle, parameters, cancelled=lambda: False, force_predict
         model.models[side]["bias"] = np.asarray(b)
         model.bundle["sides"][side]["model"]["physical"]["bias"] = b
     if force_predictors:
-        force_bias = {}
-        idx = np.flatnonzero(stamps - stamps[0] < ESTIMATE_NS)
-        require(len(idx) > 0, "No startup force reference samples")
+        model.bundle["startup_force_bias"] = {s: results[s]["force_reference"] for s in sides}
         for side in sides:
-            binding = model.bundle["sides"][side]
-            raw = data[idx][:, source.raw_columns[side]] / np.asarray(binding["raw_units_per_N_Nm"])
-            positions = {key: data[idx, col] for key, col in source.position_columns[side].items()}
-            joints = data[idx][:, source.joint_columns[side]]
-            predicted = force_predictors[side].predicted_force(model, positions, joints)
-            force_bias[side] = np.mean(raw[:, :3] - predicted, axis=0).tolist()
-        model.bundle["startup_force_bias"] = force_bias
+            print("D-A10-physical-v1 " + json.dumps(dict(side=side, writer=identity["writer_pid"],
+                  serial=model.bundle["sides"][side]["sensor_serial"], first_ns=int(stamps[0]),
+                  checked_ns=int(stamps[-1]), **results[side]),allow_nan=False), file=sys.stderr, flush=True)
     end = np.searchsorted(stamps, stamps[0] + ESTIMATE_NS)
     model.bundle["session_zero"] = dict(window_last_ns=int(stamps[end-1]), source=reader.path.name)
     return identity

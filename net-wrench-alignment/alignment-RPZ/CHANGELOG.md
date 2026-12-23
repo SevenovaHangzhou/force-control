@@ -6,7 +6,13 @@
 
 [改动与验证范围](docs/versions/handoff-recheck.md)
 
-## 未发布 · 提前启泵及贴稳开阀候选
+## 2026-12-20 · 三种探测策略离线回放
+
+[对照说明与测试](motion-integration/decision-replay/README.md) · 分开记录真空事件、首次力候选和事件时力状态。保持泵阀权限及执行端不变。
+
+## 2026-12-20 · 停用提前启泵候选
+
+移除候选的泵阀写入和适配文件生成路径。离线选择器仅返回观察模式，旧策略显式拒绝。运控发布逐侧通知，RPZ 负责接收。
 
 [版本核对与离线验证](docs/versions/preseat-a.md) · [接入说明](motion-integration/preseat/README.md)
 

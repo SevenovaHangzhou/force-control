@@ -1,4 +1,5 @@
 #include "pipeline.hpp"
+#include "q8.hpp"
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
 #include <cmath>
@@ -343,12 +344,23 @@ bool Pipeline::window(const Sample &s, const Pump &pump, Output &o) {
   }
   return false;
 }
-bool Pipeline::process(const Sample &s, const Pump &pump, Output &o) {
+bool Pipeline::process(const Sample &s, const Pump &pump, Output &o, Q8 *pre, int plc) {
   ++processed;
-  Six filtered = s.counts;
-  if (notch.count) notch.apply(s, pump, filtered);
-  if (!ready && !collecting) return false;
   for (int j = 0; j < 6; ++j) o.raw[j] = s.counts[j]/units[j];
+  Six measured = o.raw;
+  if (pre) {
+    check(mixed && tool == "A10" && !notch.count, "Incompatible Q8 prefilter");
+    // Raw telemetry and the unloaded reference estimator retain original samples.
+    if (!pre->run(s, o.raw, plc, measured)) {
+      if (collecting) cancel("Q8_INPUT_INVALID");
+      return false;
+    }
+  } else if (notch.count) {
+    Six counts = s.counts;
+    notch.apply(s, pump, counts);
+    for (int j = 0; j < 6; ++j) measured[j] = counts[j]/units[j];
+  }
+  if (!ready && !collecting) return false;
   if (local()) {
     if (!window(s, pump, o)) return false;
   } else {
@@ -363,7 +375,7 @@ bool Pipeline::process(const Sample &s, const Pump &pump, Output &o) {
     }
   }
   for (int j = 0; j < 6; ++j) {
-    o.net[j] = filtered[j]/units[j]-o.load[j];
+    o.net[j] = measured[j]-o.load[j];
     check(std::isfinite(o.net[j]) && std::isfinite(o.raw[j]), "Nonfinite wrench");
   }
   return take(s.stamp);

@@ -48,6 +48,8 @@ class NetWrenchNode(StreamServices, Node):
                                       segment=get('shm_segment'), age_s=get('source_max_age_s'),
                                       expected_slaves=get('expected_slaves'))
         self.recovery = None
+        if self.declare_parameter('q8_precompensate', False).value:
+            raise ValueError("Q8 precompensation requires the native backend")
         if get('startup_zero'):
             from .recovery import Recovery
             self.recovery = Recovery(self, get, cancelled)

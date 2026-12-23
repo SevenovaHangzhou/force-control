@@ -2,6 +2,8 @@
 
 三代机力控代码、接口和版本资料集中维护于此。
 
+真空控制边界见 [真空泵阀控制边界](net-wrench-alignment/docs/vacuum-control-boundary.md)。RPZ 发布贴合状态并接收运控的逐侧开阀通知，不提供开泵、开阀服务，也不新增泵阀权限。
+
 [固定 P 分段带载回程架构图与代码](net-wrench-alignment/alignment-RPZ/docs/return-to-p.md) · [运控 ROS 2 接口](net-wrench-alignment/运控与RPZ导纳_ROS2接口对接说明.md) · [版本差异与验证](net-wrench-alignment/alignment-RPZ/docs/versions/fixed-p-2.md)
 
 ## 按模块查找

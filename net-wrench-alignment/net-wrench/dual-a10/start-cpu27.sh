@@ -7,4 +7,6 @@ export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 PYTHONDONTWRIT
 if [[ -f "$HOME/.config/rt-control/ros-udp.xml" ]]; then
   export FASTRTPS_DEFAULT_PROFILES_FILE="$HOME/.config/rt-control/ros-udp.xml"
 fi
+export LD_LIBRARY_PATH="$HOME/Robot_sev/install/lib:${LD_LIBRARY_PATH:-}"
+export AMENT_PREFIX_PATH="$HOME/Robot_sev/install:${AMENT_PREFIX_PATH:-}"
 exec /bin/bash "$root/start.sh" "$@"
