@@ -21,6 +21,7 @@ class MotionHandoff:
         self.key = self.request = self.path_id = self.plan_id = self.trajectory = None
         self.until = self.clear_until = 0
         self.closed = False
+        self._revoked = False
 
     def submit(self, message, *, clearance=False):
         data = deepcopy(message)
@@ -91,6 +92,8 @@ class MotionHandoff:
                 return
             if result.get("status") in ("REJECTED", "STOP_PENDING"):
                 return
+            # Consume the first terminal result even if validation fails.
+            # A late success must never revive a failed task.
             self.closed = True
             sides = (self.request or {}).get("loaded_sides", [])
             group = "both" if len(sides) == 2 else next(iter(sides), None)
@@ -108,18 +111,28 @@ class MotionHandoff:
                     or not 0 <= self.now()-result["stamp_ns"] < 10**9
                     or self.now() >= min(self.until, self.clear_until)):
                 return
-            if (recheck(deepcopy(self.request), self.trajectory) is True
-                    and self.now() < min(self.until, self.clear_until)):
-                return self.trajectory
+            stamp = result["stamp_ns"]
+            request = deepcopy(self.request)
+            trajectory = self.trajectory
+        # Allow concurrent cancellation during the independent checks.
+        if recheck(request, trajectory) is not True:
+            return
+        with self.lock:
+            now = self.now()
+            if (not self._revoked and 0 <= now - stamp < 10**9
+                    and now < min(self.until, self.clear_until)):
+                return trajectory
 
     def invalidate(self):
         """Call on scene/payload change. The task owner must also abort the active operation."""
         with self.lock:
+            self._revoked = True
             if self.key and not self.closed:
                 self.send("carry_plan_status", dict(self.key, stamp_ns=self.now(), state="INVALIDATED"))
             self.closed = True
 
     def close(self):
         with self.lock:
+            self._revoked = True
             self.closed = True
         self.pool.shutdown(wait=False, cancel_futures=True)

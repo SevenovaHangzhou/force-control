@@ -1,5 +1,7 @@
 # 运控与 RPZ 导纳贴合：ROS 2 接口对接说明
 
+**fixed-p/2 交接约定**　同一任务只处理首个终态。FAILED、ENDED、PARTIAL 或独立复核失败均结束本次交接，迟到的成功结果不能恢复授权。REJECTED、STOP_PENDING 不触发领取。复核期间可撤销，返回轨迹前再次检查结果新鲜度、计划和路径许可期限。
+
 [方案 A 接入候选](alignment-RPZ/motion-integration/preseat/README.md) 复用自主决策启泵，参与侧均贴稳停稳后才开阀。独立于下述 fixed-p/2 入口，未更改回程。
 
 [三份文档索引](README.md) · [RPZ 导纳设计与实现](RPZ导纳_设计与实现.md) · [RPZ 与 Servo 的接口提案](RPZ导纳与Servo_接口对接说明.md)

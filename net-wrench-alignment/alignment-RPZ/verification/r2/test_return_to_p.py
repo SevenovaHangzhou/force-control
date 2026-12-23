@@ -72,6 +72,75 @@ def owner(sides):
 
 
 class FixedP(unittest.TestCase):
+    def make_handoff(self):
+        handoff = MotionHandoff("task", lambda: 100, lambda *_: None,
+                                lambda _: ([], 200), lambda _: 200, lambda *_: True)
+        handoff.key = {"protocol": "fixed-p/2", "task_id": "task", "p_id": "p",
+                       "scene_id": "scene", "payload_id": "box", "destination_id": "dst",
+                       "model_id": "model"}
+        handoff.request = dict(handoff.key, loaded_sides=["right"])
+        handoff.path_id = "path"
+        handoff.plan_id = "plan"
+        handoff.trajectory = ["trajectory"]
+        handoff.until = handoff.clear_until = 200
+        result = {"task_id": "task", "status": "SUCCEEDED", "reason": "RETURNED_TO_P_AND_HOLDING",
+                  "side": "right", "right": {"outcome": "SUCTION_CONFIRMED"},
+                  "handoff_ready": True, "returned_to_p": True, "p_id": "p", "scene_id": "scene",
+                  "carry_plan_id": "plan", "path_id": "path", "stamp_ns": 99}
+        self.addCleanup(handoff.close)
+        return handoff, result
+
+    def test_terminal_failure_fences_late_success(self):
+        for status in ("FAILED", "ENDED", "PARTIAL"):
+            with self.subTest(status=status):
+                h, ok = self.make_handoff()
+                check = Mock(return_value=True)
+                failed = dict(ok, status=status, reason="RETURN_ABORTED", handoff_ready=False)
+                self.assertIsNone(h.claim(failed, check))
+                self.assertIsNone(h.claim(ok, check))
+                check.assert_not_called()
+
+    def test_failed_recheck_consumes_terminal_result(self):
+        h, ok = self.make_handoff()
+        self.assertIsNone(h.claim(ok, lambda *_: False))
+        self.assertIsNone(h.claim(ok, lambda *_: True))
+
+    def test_pending_and_foreign_results_do_not_consume_claim(self):
+        h, ok = self.make_handoff()
+        check = Mock(return_value=True)
+        for msg in (dict(ok, task_id="other", status="FAILED"), dict(ok, status="STOP_PENDING"),
+                    dict(ok, status="REJECTED")):
+            self.assertIsNone(h.claim(msg, check))
+        self.assertEqual(h.claim(ok, check), ["trajectory"])
+        self.assertIsNone(h.claim(ok, check))
+        check.assert_called_once()
+
+    def test_concurrent_invalidation_during_recheck(self):
+        h, ok = self.make_handoff()
+        def check(*_):
+            worker = threading.Thread(target=h.invalidate)
+            worker.start()
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
+            return True
+        self.assertIsNone(h.claim(ok, check))
+        self.assertIsNone(h.claim(ok, lambda *_: True))
+
+    def test_invalidation_or_expiry_during_recheck(self):
+        for mode in ("invalidate", "deadline", "stale"):
+            with self.subTest(mode=mode):
+                h, ok = self.make_handoff()
+                if mode == "stale":
+                    h.until = h.clear_until = 10**10
+                def check(*_):
+                    if mode == "invalidate":
+                        h.invalidate()
+                    else:
+                        h.now = lambda: 200 if mode == "deadline" else 10**9 + 99
+                    return True
+                self.assertIsNone(h.claim(ok, check))
+                self.assertIsNone(h.claim(ok, lambda *_: True))
+
     @unittest.skipUnless(DualExecution, "requires ROS")
     def test_pairing_only_requires_participating_sessions(self):
         for sides in [('left',), ('right',), ('left','right')]:

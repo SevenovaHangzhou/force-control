@@ -1,5 +1,11 @@
 # RPZ 版本记录
 
+## 2026-12-23 · 回程交接终态保护
+
+同一任务只处理首个终态。FAILED、ENDED、PARTIAL 或独立复核失败均结束本次交接，迟到的成功结果不能恢复授权。REJECTED、STOP_PENDING 不触发领取。复核期间可撤销，返回轨迹前再次检查结果新鲜度、计划和路径许可期限。
+
+[改动与验证范围](docs/versions/handoff-recheck.md)
+
 ## 未发布 · 提前启泵及贴稳开阀候选
 
 [版本核对与离线验证](docs/versions/preseat-a.md) · [接入说明](motion-integration/preseat/README.md)
