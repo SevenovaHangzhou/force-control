@@ -8,7 +8,7 @@ ROOT = Path(__file__).parent
 SCRIPT = ROOT / "match_approach_template.py"
 MANIFEST = ROOT / "approach_templates.json"
 MODEL = "48a1bf190c9769397878978b736f79aa1c8be0d788787f043fe1d54766b33081c"
-Q = ["-0.65466225", "1.28358", "-0.21126990", "1.61960807",
+Q = ["-0.65466225", "1.28268358", "-0.21126990", "1.61960807",
      "0.23206253", "0.60005175", "-1.57094014"]
 
 
