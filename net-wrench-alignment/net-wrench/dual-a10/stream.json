@@ -1,5 +1,5 @@
 {
-  "strategy": "D",
+  "strategy": "profile",
   "abcd": {
     "archive": "local-models/ABCD-20261218-v1.zip",
     "reference": {

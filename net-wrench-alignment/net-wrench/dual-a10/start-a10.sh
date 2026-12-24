@@ -12,6 +12,16 @@ fi
 runtime_model="$HOME/Robot_sev/runtime/generated/advantech_full-real/robot_description.xml"
 profile=${LA77_A10_PROFILE:-"$release/a10"}
 stream_config=${LA77_STREAM_CONFIG:-"$release/stream.json"}
+# The repository config defaults to profile. D is available only through an explicit config path.
+if [[ -z "${LA77_STREAM_CONFIG:-}" ]]; then
+  /usr/bin/python3 - "$stream_config" <<'PY'
+import json, sys
+from pathlib import Path
+strategy = json.loads(Path(sys.argv[1]).read_text()).get("strategy", "profile")
+if strategy != "profile":
+    raise SystemExit("default stream.json must use strategy=profile; set LA77_STREAM_CONFIG explicitly for D")
+PY
+fi
 startup_zero=$(/usr/bin/python3 - "$profile/compensation.json" "$stream_config" <<'PY'
 import json, sys
 from pathlib import Path

@@ -10,7 +10,7 @@
 
 [D 与物理模型的统一接入规则](../../alignment-RPZ/docs/versions/d-a10-contract.md)。默认 C++ 启动采零模式复核通过后常驻发布。多客户端直接订阅。旧按需接口见 [STREAMING](STREAMING.md)。
 
-[修改 stream.json](stream.json) 的 `strategy` 保留 `D`、`profile` 和 `short_window`。生产默认使用 `D`。重启独立净力服务生效。见 [D 使用与验证](STREAMING.md#d)。
+[修改 stream.json](stream.json) 的 `strategy` 支持 `profile`、`D` 和 `short_window`。生产默认使用 `profile`，D 只有在显式指定配置文件时才启用。重启独立净力服务生效。见 [策略说明](STREAMING.md#d)。
 
 [独立节点的 C++ 实现和 500 Hz 测试](CPP500.md) 随 `build.sh` 构建，`start-a10.sh` 默认使用它。
 
@@ -45,7 +45,7 @@ LA77_BUILD_ROOT="$PWD/.work" bash build.sh
 
 CPU27 分区和运行模型就绪后即可运行 `bash start-a10.sh`，允许比 Runtime-LOG 先启动。首次接入、换源及采零重试时须保证双腕已预热、空载、静止、无接触，软管固定。默认读取本目录的 `a10/`，需要 `compensation.json`、`coverage.json`、`model.urdf`、`node.yaml` 和左右两份 `*-calibration.json`。装配与运行 URDF 必须匹配。
 
-1. 原生 D 和 profile 启动时自动选择唯一有效的 Runtime-LOG。空载、无接触与管线状态须现场确认，静止检测无法证明这些条件。
+1. profile 和显式 D 启动时自动选择唯一有效的 Runtime-LOG。空载、无接触与管线状态须现场确认，静止检测无法证明这些条件。
 2. 双腕同步采集约 8 秒。前 5 秒按独立样本估计对应模型的偏置，间隔 1 秒，后 2 秒独立复核。每腕残余合力与合力矩峰值须分别满足本腕标定档案的 `limits.force_N`、`limits.torque_Nm`。稳定的外部接触可能被计入零偏，初始化期间须保持无接触。
 3. 采零期间任一腕断流、运动、过噪或复核失败，本次结果作废。等待至少 2 秒后从头重试。模型和配置不匹配时禁止放行，按错误日志排查配置。
 4. 复核通过后进入 READY，自动开始读取。客户端退出不清空本轮零偏。换源后重采。过期后须在无接触条件下重新建立完整会话。
@@ -61,7 +61,7 @@ CPU27 分区和运行模型就绪后即可运行 `bash start-a10.sh`，允许比
 | `ZERO_RETRY` | 当前结果未通过，等待重新采集 |
 | READY | 启动复核完成。闭环另查每侧的 closed_loop_eligible、标志和时间戳 |
 
-直接启动裸节点或 `dual.launch.py` 时默认 `startup_zero=false`，回放和固定档案行为不变。`start-a10.sh` 在 `D` 下自动传入 true，启动采零结果用于三轴力空载参考。
+直接启动裸节点或 `dual.launch.py` 时默认 `startup_zero=false`，回放和固定档案行为不变。`start-a10.sh` 在 `profile` 或显式 `D` 且配置要求启动采零时传入 true。默认 profile 不会自动切换到 D。
 
 ## 验证边界
 

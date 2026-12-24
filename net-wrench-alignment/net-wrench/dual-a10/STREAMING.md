@@ -10,7 +10,7 @@
 
 ```mermaid
 flowchart TD
-    Z[双 A10 原生 D 或 profile] --> T[等待唯一新鲜数据源]
+    Z[双 A10 profile（默认）或显式 D] --> T[等待唯一新鲜数据源]
     T --> W[5 秒估计 零偏固定后间隔 1 秒 再复核 2 秒]
     W -->|双腕通过| S
     W -->|失败| T
@@ -78,7 +78,7 @@ ros2 param set /la77_net_wrench publish_rate_hz 100.0
 
 ## D
 
-从 [stream.json](stream.json) 选择 D。生产启动入口已经设置为 D。每次只运行一种策略，双臂共用 D 模型。若设置了 `LA77_STREAM_CONFIG`，请确保它指向同样的 D 配置。直接用 launch 启动时指定 `stream_config:=/绝对路径/stream.json`。
+从 [stream.json](stream.json) 选择策略。仓库默认使用 `profile`，生产启动入口在未设置 `LA77_STREAM_CONFIG` 时拒绝自动切换到 D。D 只在显式提供含 `"strategy":"D"` 的配置时启用。每次只运行一种策略，双臂共用同一策略。直接用 launch 启动时指定 `stream_config:=/绝对路径/stream.json`。
 
 | strategy | 力 | 力矩 | 申请后首次空载确认 |
 |---|---|---|---|
