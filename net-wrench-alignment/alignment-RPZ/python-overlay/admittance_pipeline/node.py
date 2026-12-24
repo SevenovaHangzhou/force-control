@@ -34,6 +34,10 @@ class AdmittanceNode(Node):
     def __init__(self, **kwargs):
         super().__init__('admittance_pipeline', **kwargs)
         self.config, self.cores = load(self.declare_parameter('config', '').value)
+        admission = self.config.get('admission', {})
+        self.allow_static_only = admission.get('allow_static_only_for_test', False)
+        if type(self.allow_static_only) is not bool:
+            raise ValueError('admission.allow_static_only_for_test must be boolean')
         self.capacity = int(self.config['pairing_capacity'])
         if not 2 <= self.capacity <= 256:
             raise ValueError('PAIRING_CAPACITY_MUST_BE_2_TO_256')
@@ -169,7 +173,8 @@ class AdmittanceNode(Node):
             check_graph(self, side)
             core = self.cores[side]
             identity = qualify(side, msg, self.get_clock().now().nanoseconds,
-                               core.model_id, core.cfg['calibration_id'])
+                               core.model_id, core.cfg['calibration_id'],
+                               self.allow_static_only)
             old = self.quality.get(side)
             if old is not None and old[2] != identity:
                 self.net_seen.pop(side, None)

@@ -27,7 +27,8 @@ def check_graph(node, side):
             raise ValueError("R6_ENDPOINT:" + topic)
 
 
-def qualify(side, msg, now, model=None, calibration=None):
+def qualify(side, msg, now, model=None, calibration=None,
+            allow_static_only=False):
     row, = [s for s in msg.status if s.name == ROOT + "/" + side]
     data = {v.key: v.value for v in row.values}
     stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
@@ -35,14 +36,26 @@ def qualify(side, msg, now, model=None, calibration=None):
     if (len(data) != len(row.values) or row.hardware_id != SERIAL[side]
             or not 0 < stamp <= now or now-stamp > 1_500_000_000):
         raise ValueError("NET_IDENTITY_OR_TIME")
+    static_only = data.get("static_only") == "True"
     if "contract_version" in data:
         if data["contract_version"] != "la77.net.v1":
             raise ValueError("NET_UNKNOWN_VERSION")
-        for key in ("net_valid", "zero_valid", "data_fresh", "tool_model_matched",
-                    "pose_verified", "algorithm_qualified", "closed_loop_eligible"):
+        # A physical static profile can be used for an isolated RPZ test when
+        # the deployment explicitly opts into test admission.  This does not
+        # promote the producer to dynamic closed-loop qualification.  Fresh
+        # data, a valid session zero, the A10 model, and verified pose remain
+        # mandatory in both modes.
+        required = ("net_valid", "zero_valid", "data_fresh", "tool_model_matched",
+                    "pose_verified")
+        if not (allow_static_only and static_only):
+            required += ("algorithm_qualified", "closed_loop_eligible")
+        for key in required:
             if data.get(key) != "True":
                 raise ValueError("NET_NOT_READY:" + key)
-        if (data.get("observation_only") != "False"
+        observation_ok = (data.get("observation_only") == "False"
+                          or (allow_static_only and static_only
+                              and data.get("observation_only") == "True"))
+        if (not observation_ok
                 or data.get("startup_state") != "READY"
                 or int(data["zero_ttl_ns"]) != TTL_NS
                 or not 0 < int(data["max_sample_age_ns"]) <= 30_000_000):

@@ -166,6 +166,9 @@
     "angular_speed_cap_degps": 3.0
   },
   "purpose": "Left A10 RPZ commissioning candidate",
+  "admission": {
+    "allow_static_only_for_test": false
+  },
   "input_switch": {
     "enabled_on_start": false,
     "state_topic": "/rpz_stream_adapter/input_state"

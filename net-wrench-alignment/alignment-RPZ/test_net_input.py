@@ -54,6 +54,21 @@ class Contract(unittest.TestCase):
                 attempt()
             values[key] = old
 
+    def test_static_only_requires_explicit_test_admission(self):
+        values = dict(contract_version='la77.net.v1', startup_state='READY',
+                      zero_ttl_ns=str(TTL_NS), max_sample_age_ns='30000000',
+                      source_stamp_ns=str(NOW-100), observation_only='True',
+                      model_kind='physical', bias_owner='r6', automatic_tare='True',
+                      static_only='True', net_valid='True', zero_valid='True',
+                      data_fresh='True', tool_model_matched='True', pose_verified='True',
+                      algorithm_qualified='False', closed_loop_eligible='False')
+        msg = Obj(header=HEADER, status=[row('left', **values)])
+        with self.assertRaises(ValueError):
+            qualify('left', msg, NOW, 'a'*64, 'fixture')
+        self.assertEqual(
+            qualify('left', msg, NOW, 'a'*64, 'fixture', allow_static_only=True)[0],
+            NOW-500)
+
     def test_two_arms_any_order(self):
         msg = Obj(header=HEADER,status=[row('right'),row('left')])
         for side in SERIAL:

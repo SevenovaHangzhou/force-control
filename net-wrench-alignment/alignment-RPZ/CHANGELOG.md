@@ -82,3 +82,11 @@
 | 1.0 | 2026-12-05 | 跑通右臂前探、首触制动、贴合和停稳保持 | [实机基线与 2.0 优化](docs/versions/1.0.md) |
 
 最新版独立代码包见 [r2.3 发布页](https://github.com/SevenovaHangzhou/force-control/releases/tag/rpz-2.0-r2.3)。
+
+## 未发布 · physical 静态测试准入
+
+RPZ 适配器新增显式 `admission.allow_static_only_for_test`。开启后，已通过
+零偏、数据新鲜度、A10 模型、姿态覆盖和唯一发布者检查的 physical 静态净力
+可以进入隔离测试。诊断仍保留 `algorithm_qualified=False`、
+`closed_loop_eligible=False`，动态或惯性补偿资格不会被伪造。默认值为 false，
+生产配置保持旧的严格门禁。[版本说明](docs/versions/static-test-admission.md)

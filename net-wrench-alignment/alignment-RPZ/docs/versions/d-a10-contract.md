@@ -19,7 +19,7 @@
 2. 检查两侧序列号、A10、工具参考系、模型摘要、标定 ID 和数据源。calibration_id 与 RPZ 渲染配置均取 assembly_id。algorithm_id 用于区分解算版本。automatic_tare 仅说明启动采零方式。启动后禁止用单侧短窗覆盖双腕会话。
 3. 姿态用 17 维特征 [g/9.80665, sin(q), cos(q)] 及未折返的七轴角检查。D 要求同一 A10 锚点同时满足特征半径和最大关节距离。锚点约束物理模型适用范围，不代表 D 全域实测精度。
 4. D 还需满足 ‖预测空载力D − 预测空载力physical‖ ≤ 本臂 limits.force_N。两边各计入本次会话参考。这里只比较预测值，不把压箱力误作模型差异。沿用本臂残差限值作为初始一致性阈值，待真实独立姿态复核。超限报 D_MODEL_DISAGREEMENT。诊断提供 model_disagreement_N 和 model_agreement_limit_N。
-5. RPZ 仅接受唯一发布者。诊断年龄 ≤1.5 s，源样本及实际净力帧年龄分别校验 ≤30 ms，source_valid、coverage_supported 新鲜且为真。检查 READY、net_valid、zero_valid、data_fresh、tool_model_matched、pose_verified、algorithm_qualified、closed_loop_eligible 以及 observation_only=False。换源或变更算法使原会话失效。旧无版本消息仍按原物理模型规则处理。
+5. RPZ 仅接受唯一发布者。诊断年龄 ≤1.5 s，源样本及实际净力帧年龄分别校验 ≤30 ms，source_valid、coverage_supported 新鲜且为真。默认检查 READY、net_valid、zero_valid、data_fresh、tool_model_matched、pose_verified、algorithm_qualified、closed_loop_eligible 以及 observation_only=False。隔离测试配置显式设置 `admission.allow_static_only_for_test=true` 后，允许 physical 的 `static_only=True` 通过启动门禁，但仍要求前五项、READY、零偏有效、A10、模型和标定匹配、源样本新鲜以及唯一发布者。此模式不把 algorithm_qualified 或 closed_loop_eligible 改成真，也不宣称动态/惯性补偿。换源或变更算法使原会话失效。旧无版本消息仍按原物理模型规则处理。
 6. 新版数据准入不会自动启动机器人。使用前先在隔离域验证实际 D 系数、独立姿态净力与触碰方向，确认无执行权冲突后再单独做受控闭环验收。
 
 ## 复核记录
