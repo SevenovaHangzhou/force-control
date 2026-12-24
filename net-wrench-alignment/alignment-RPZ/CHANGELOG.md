@@ -90,3 +90,10 @@ RPZ 适配器新增显式 `admission.allow_static_only_for_test`。开启后，�
 可以进入隔离测试。诊断仍保留 `algorithm_qualified=False`、
 `closed_loop_eligible=False`，动态或惯性补偿资格不会被伪造。默认值为 false，
 生产配置保持旧的严格门禁。[版本说明](docs/versions/static-test-admission.md)
+
+## 未发布 · 离线路径模板匹配
+
+新增 `offline/approach_templates.json` 和只读匹配工具。已登记一条右臂 A10
+十吸嘴顶吸的碰撞核验起点，命中模板后仍要求现场做模型、净空、限位、奇异性、
+气管和线缆快速检查。未命中时明确返回完整在线碰撞检查要求，不通过修改阈值
+放行。[离线模板与现场检查](docs/offline-path-template-and-runtime-check.md)
