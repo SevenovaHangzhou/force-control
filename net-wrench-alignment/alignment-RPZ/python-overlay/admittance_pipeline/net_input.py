@@ -28,7 +28,7 @@ def check_graph(node, side):
 
 
 def qualify(side, msg, now, model=None, calibration=None,
-            allow_static_only=False):
+            allow_static_only=False, static_rpz_closed_loop=None):
     row, = [s for s in msg.status if s.name == ROOT + "/" + side]
     data = {v.key: v.value for v in row.values}
     stamp = msg.header.stamp.sec * 10**9 + msg.header.stamp.nanosec
@@ -37,23 +37,26 @@ def qualify(side, msg, now, model=None, calibration=None,
             or not 0 < stamp <= now or now-stamp > 1_500_000_000):
         raise ValueError("NET_IDENTITY_OR_TIME")
     static_only = data.get("static_only") == "True"
+    if static_rpz_closed_loop is None:
+        # Backward-compatible name for already-rendered test configurations.
+        static_rpz_closed_loop = allow_static_only
     if "contract_version" in data:
         if data["contract_version"] != "la77.net.v1":
             raise ValueError("NET_UNKNOWN_VERSION")
-        # A physical static profile can be used for an isolated RPZ test when
-        # the deployment explicitly opts into test admission.  This does not
+        # A physical static profile can be used for the low-speed RPZ seating loop when
+        # the deployment explicitly opts into RPZ static admission.  This does not
         # promote the producer to dynamic closed-loop qualification.  Fresh
         # data, a valid session zero, the A10 model, and verified pose remain
         # mandatory in both modes.
         required = ("net_valid", "zero_valid", "data_fresh", "tool_model_matched",
                     "pose_verified")
-        if not (allow_static_only and static_only):
+        if not (static_rpz_closed_loop and static_only):
             required += ("algorithm_qualified", "closed_loop_eligible")
         for key in required:
             if data.get(key) != "True":
                 raise ValueError("NET_NOT_READY:" + key)
         observation_ok = (data.get("observation_only") == "False"
-                          or (allow_static_only and static_only
+                          or (static_rpz_closed_loop and static_only
                               and data.get("observation_only") == "True"))
         if (not observation_ok
                 or data.get("startup_state") != "READY"

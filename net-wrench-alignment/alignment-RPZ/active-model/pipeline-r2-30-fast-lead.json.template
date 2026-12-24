@@ -266,7 +266,7 @@
   },
   "purpose": "RPZ pressure damper -> exact-source measured-joint DLS -> existing Cartesian stream; explicit input switch",
   "admission": {
-    "allow_static_only_for_test": false
+    "static_rpz_closed_loop": true
   },
   "input_switch": {
     "enabled_on_start": false,

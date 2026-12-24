@@ -83,13 +83,11 @@
 
 最新版独立代码包见 [r2.3 发布页](https://github.com/SevenovaHangzhou/force-control/releases/tag/rpz-2.0-r2.3)。
 
-## 未发布 · physical 静态测试准入
+## 未发布 · physical 静态源用于低速 RPZ 闭环
 
-RPZ 适配器新增显式 `admission.allow_static_only_for_test`。开启后，已通过
+RPZ 适配器新增显式 `admission.static_rpz_closed_loop`。开启后，已通过
 零偏、数据新鲜度、A10 模型、姿态覆盖和唯一发布者检查的 physical 静态净力
-可以进入隔离测试。诊断仍保留 `algorithm_qualified=False`、
-`closed_loop_eligible=False`，动态或惯性补偿资格不会被伪造。默认值为 false，
-生产配置保持旧的严格门禁。[版本说明](docs/versions/static-test-admission.md)
+可进入低速 RPZ 贴合执行流。诊断仍保留 `algorithm_qualified=False`、`closed_loop_eligible=False`，动态或惯性补偿资格不会被伪造。双臂 20/30 mm/s 生产模板统一启用该 RPZ 专用准入，输入开关仍默认为关闭。[版本说明](docs/versions/static-test-admission.md)
 
 ## 未发布 · 离线路径模板匹配
 

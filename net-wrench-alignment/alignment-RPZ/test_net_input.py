@@ -66,7 +66,8 @@ class Contract(unittest.TestCase):
         with self.assertRaises(ValueError):
             qualify('left', msg, NOW, 'a'*64, 'fixture')
         self.assertEqual(
-            qualify('left', msg, NOW, 'a'*64, 'fixture', allow_static_only=True)[0],
+            qualify('left', msg, NOW, 'a'*64, 'fixture',
+                    static_rpz_closed_loop=True)[0],
             NOW-500)
 
     def test_two_arms_any_order(self):
