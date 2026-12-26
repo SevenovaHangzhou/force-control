@@ -6,6 +6,8 @@ import numpy as np
 from scipy.interpolate import make_interp_spline
 from scipy.spatial.transform import Rotation
 
+from .acceleration import ANGULAR_DEG_S2, LINEAR_MPS2, PERIOD, fitted_limits, initial_grid
+from .envelope import ill_conditioned
 from .errors import JogError
 from .commands import DIRECTIONS
 from .real_source import RealRollingSource
@@ -48,19 +50,57 @@ class RealDistanceSource(RealRollingSource):
             raise JogError('bad_distance', f'绝对目标距起点 {distance_mm:.3f} mm，单次路径最多 {MAX_DISTANCE_MM:g} mm')
         if distance_mm < 1e-6 and angle_deg < 1e-6:
             raise JogError('pose_unchanged', '目标与当前 TCP 位姿相同，无需移动')
-        self._prepare_target(target_position, target_rotation, command['speed_mm_s'], command['speed_deg_s'], cancelled)
+        self._prepare_target(target_position, target_rotation, command['speed_mm_s'], command['speed_deg_s'],
+                             cancelled, command.get('max_linear_acceleration_mps2', LINEAR_MPS2),
+                             command.get('max_angular_acceleration_deg_s2', ANGULAR_DEG_S2))
 
-    def _prepare_target(self, target_position, target_rotation, speed_mm_s, speed_deg_s, cancelled):
+    def _prepare_target(self, target_position, target_rotation, speed_mm_s, speed_deg_s, cancelled,
+                        linear=LINEAR_MPS2, angular=ANGULAR_DEG_S2):
         distance_mm = float(np.linalg.norm(target_position-self.position)*1000)
         rotation_vector = (self.rotation.inverse() @ target_rotation).log()
         angle_deg = float(np.rad2deg(np.linalg.norm(rotation_vector)))
         # Shortest SO(3) path avoids Euler wrap jumps. Both components share a
         # quintic progress law with zero endpoint velocity and acceleration.
-        duration = max(1.875 * distance_mm / speed_mm_s, 1.875 * angle_deg / speed_deg_s)
-        count = max(10, math.ceil(duration / .02))
-        if count > 30000:
-            raise JogError('bad_distance', '目标路径超过 600 秒预算，请减小移动量或提高速度档位')
-        times = np.arange(count + 1) * .02
+        if not all(math.isfinite(x) and x > 0 for x in (linear, angular)):
+            raise JogError('bad_acceleration', 'TCP 线加速度及角加速度上限必须为有限正数')
+        count, reason = initial_grid(distance_mm / 1000, angle_deg, speed_mm_s / 1000,
+                                     speed_deg_s, linear, angular)
+        initial_count = count
+        seed = self.config.q.copy()
+        for attempt in range(6):
+            if count > 30000:
+                raise JogError('bad_distance', f'满足{reason}限制所需时长超过 600 秒预算')
+            if cancelled.is_set():
+                raise JogError('input_cancelled', '定距规划已取消，未发布运动')
+            self.config.update(seed)
+            times = np.arange(count + 1) * PERIOD
+            error, rotation_error = self._fit(times, target_position, rotation_vector, cancelled)
+            scale, limiter, peaks = fitted_limits(
+                self.curve, times, self.model.chains[self.side], self.indices,
+                self.speed_limits, self.acceleration_limits, linear, math.radians(angular))
+            if scale <= 1.:
+                break
+            # Re-solve on the longer integer grid. Stretching the spline's knots
+            # by a fractional factor would break C2 at Rolling replacement seams.
+            reason = limiter
+            count = max(count + 1, math.ceil(count * scale * 1.005))
+        else:
+            raise JogError('rolling_dynamics', f'{reason}重定时未收敛，未发布运动')
+
+        # Keep the independent hardware, interpolation, and collision checks.
+        for start in range(0, count, 64):
+            if cancelled.is_set():
+                raise JogError('input_cancelled', '定距规划已取消，未发布运动')
+            self.validate([self.at(i * 20_000_000) for i in range(start, min(count, start+64)+1)])
+        self.endpoint = self.at(self.end_ns).q.copy()
+        self.info = {'distance_mm': distance_mm, 'angle_deg': angle_deg, 'speed_deg_s': speed_deg_s,
+                     'duration_s': self.end_ns/1e9, 'initial_duration_s': initial_count * PERIOD,
+                     'retime_count': attempt, 'limiter': reason, **peaks,
+                     'speed_mm_s': speed_mm_s, 'max_path_error_mm': error*1000,
+                     'max_orientation_error_deg': float(np.rad2deg(rotation_error))}
+
+    def _fit(self, times, target_position, rotation_vector, cancelled):
+        count = len(times) - 1
 
         def desired_pose(now):
             s = now / times[-1]
@@ -105,6 +145,7 @@ class RealDistanceSource(RealRollingSource):
         self.end_ns = round(times[-1] * 1e9)
         # Verify the actual fitted path, including the two free sites and midpoints.
         error = rotation_error = 0.
+        worst, worst_at = 0., 0.
         for now in np.arange(2*count + 1) * .01:
             if cancelled.is_set():
                 raise JogError('input_cancelled', '定距规划已取消，未发布运动')
@@ -113,31 +154,33 @@ class RealDistanceSource(RealRollingSource):
             self.config.update(q)
             actual = self.config.get_transform_frame_to_world(self.model.chains[self.side].tip, 'body')
             desired, rotation = desired_pose(now)
-            error = max(error, float(np.linalg.norm(actual.translation() - desired)))
-            rotation_error = max(rotation_error, float(np.linalg.norm((rotation.inverse() @ actual.rotation()).log())))
-        if error > 1e-5 or rotation_error > 1e-4:
-            raise JogError('distance_unreachable', '目标位姿或插值路径未收敛，未发布运动',
-                           details={'path_error_mm': error*1000, 'rotation_error_rad': rotation_error})
-        # Slow the entire geometric path when needed; never enlarge model limits.
-        for attempt in range(6):
-            path = [self.at(round(t*1e9)) for t in self.curve.t[3:-3]]
+            dp = float(np.linalg.norm(actual.translation() - desired))
+            dr = float(np.linalg.norm((rotation.inverse() @ actual.rotation()).log()))
+            error, rotation_error = max(error, dp), max(rotation_error, dr)
+            ratio = max(dp / 1e-5, dr / 1e-4)
+            if ratio > worst:
+                worst, worst_at = ratio, float(now)
+        if worst > 1.:
+            # Only diagnose conditioning on a path already rejected by the FK check.
+            details = {'path_error_mm': error*1000, 'rotation_error_rad': rotation_error,
+                       'arm': self.side, 'worst_time_s': worst_at}
+            note = ''
             try:
-                for start in range(0, len(path)-1, 64):
-                    if cancelled.is_set():
-                        raise JogError('input_cancelled', '定距规划已取消，未发布运动')
-                    self.validate(path[start:start+65])
-                break
-            except JogError as exc:
-                if exc.code not in ('rolling_dynamics', 'rolling_stopping_envelope') or attempt == 5:
-                    raise
-                self.curve.t *= 2
-                self.end_ns *= 2
-                if self.end_ns > 600*10**9:
-                    raise JogError('bad_distance', '满足动态限制所需时长超过 600 秒预算') from exc
-        self.endpoint = self.at(self.end_ns).q.copy()
-        self.info = {'distance_mm': distance_mm, 'angle_deg': angle_deg, 'speed_deg_s': speed_deg_s, 'duration_s': self.end_ns/1e9,
-                     'speed_mm_s': speed_mm_s, 'max_path_error_mm': error*1000,
-                     'max_orientation_error_deg': float(np.rad2deg(rotation_error))}
+                chain = self.model.chains[self.side]
+                for key, label, q in (('sigma_min', '最大偏差处', self.curve(worst_at)),
+                                      ('start_sigma_min', '起点', self.initial)):
+                    _, jac = chain.fk_jacobian(q[self.indices])
+                    singular = np.linalg.svd(jac, compute_uv=False)
+                    details[key] = float(singular[-1])
+                    if ill_conditioned(singular) and not note:
+                        note = f'，{label}雅可比接近奇异（σmin {singular[-1]:.2e}）'
+            except (JogError, np.linalg.LinAlgError):
+                pass
+            side = '左臂' if self.side == 'left' else '右臂'
+            raise JogError('distance_unreachable',
+                           f'{side}路径未收敛，最大偏差 {error*1000:.4f} mm、{math.degrees(rotation_error):.4f}°'
+                           f'，最大相对误差出现在 {worst_at:.3f} s{note}，未发布运动', details=details)
+        return error, rotation_error
 
     def at(self, at):
         time_s = min(at, self.end_ns)/1e9

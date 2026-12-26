@@ -117,6 +117,7 @@ class Chain:
             raise JogError("model_invalid", "保持姿态的平移要求至少六个受控自由度")
         self.base, self.tip = base, tip
         self.names = tuple(j.name for j in self.joints)
+        self._revolute = np.array([j.kind == 'revolute' for j in self.joints])
         # The child of the final actuated joint is the moving J7 frame.
         self.rotation_frame = root.find(f"joint[@name='{self.names[-1]}']/child").get('link')
         last = max(i for i, j in enumerate(self.path) if j.kind != 'fixed')
@@ -143,29 +144,28 @@ class Chain:
 
     def fk_jacobian(self, q):
         q = self.validate(q)
-        pose, axes, origins, kinds, n = np.eye(4), [], [], [], 0
+        pose, n = np.eye(4), 0
+        axes = np.empty((len(q), 3))
+        origins = np.empty_like(axes)
         for joint in self.path:
             pose = pose @ joint.origin
             if joint.kind == "fixed":
                 continue
-            axes.append(pose[:3, :3] @ joint.axis)
-            origins.append(pose[:3, 3].copy())
-            kinds.append(joint.kind)
-            motion = np.eye(4)
+            axes[n] = pose[:3, :3] @ joint.axis
+            origins[n] = pose[:3, 3]
             if joint.kind == "revolute":
-                motion[:3, :3] = Rotation.from_rotvec(joint.axis * q[n]).as_matrix()
+                pose[:3, :3] = pose[:3, :3] @ Rotation.from_rotvec(joint.axis * q[n]).as_matrix()
             else:
-                motion[:3, 3] = joint.axis * q[n]
-            pose = pose @ motion
+                pose[:3, 3] += axes[n] * q[n]
             n += 1
         pose = pose @ self.tcp
+        # One batched cross product for the whole chain, including mixed
+        # revolute/prismatic chains. No per-joint temporary 4x4 motion matrix.
+        rev = self._revolute
         jac = np.zeros((6, n))
-        for i, (axis, origin, kind) in enumerate(zip(axes, origins, kinds)):
-            if kind == "revolute":
-                jac[:3, i] = np.cross(axis, pose[:3, 3] - origin)
-                jac[3:, i] = axis
-            else:
-                jac[:3, i] = axis
+        jac[:3, rev] = np.cross(axes[rev], pose[:3, 3] - origins[rev]).T
+        jac[3:, rev] = axes[rev].T
+        jac[:3, ~rev] = axes[~rev].T
         return pose, jac
 
     def fk(self, q):

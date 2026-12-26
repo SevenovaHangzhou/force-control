@@ -7,6 +7,8 @@ cartesian_motion:
     default_angular_velocity: 3.0
     max_v: 0.05
     max_angular_velocity: 5.0
+    max_linear_acceleration_mps2: 0.1
+    max_angular_acceleration_deg_s2: 50.0
     position_tolerance_m: 0.001
     orientation_tolerance_deg: 0.5
     stop_timeout_s: 5.0

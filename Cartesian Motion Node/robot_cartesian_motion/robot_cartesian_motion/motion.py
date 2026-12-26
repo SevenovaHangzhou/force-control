@@ -1,5 +1,5 @@
 """Finite motion lifecycle independent of ROS callbacks and keyboard watchdogs."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 import math
 import os
@@ -8,6 +8,8 @@ import time
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .acceleration_monitor import PlanTrace
+from robot_cartesian_motion.cartesian.acceleration import ANGULAR_DEG_S2, LINEAR_MPS2
 from robot_cartesian_motion.cartesian.current_stream import CurrentStream
 from robot_cartesian_motion.cartesian.errors import JogError
 from robot_cartesian_motion.cartesian.real_distance import RealDistanceSource
@@ -24,6 +26,8 @@ class Limits:
     orientation_tolerance_deg: float = .5
     stop_timeout_s: float = 5.
     planning_cpu: int = 0  # 0 means no affinity override in offline tests. The node defaults this to 27.
+    max_linear_acceleration_mps2: float = LINEAR_MPS2
+    max_angular_acceleration_deg_s2: float = ANGULAR_DEG_S2
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -69,8 +73,9 @@ class Command:
             speeds.append(default if value == 0 else float(value))
         return cls(request.arm, request.frame_id, *values, *speeds)
 
-    def pose(self):
-        return {'kind': 'move_pose', 'frame': self.frame_id,
+    def pose(self, limits=Limits()):
+        return {'kind': 'move_pose', 'max_linear_acceleration_mps2': limits.max_linear_acceleration_mps2,
+                'max_angular_acceleration_deg_s2': limits.max_angular_acceleration_deg_s2, 'frame': self.frame_id,
                 'target_xyz_mm': [v * 1000 for v in self.xyz],
                 'target_rpy_deg': list(self.rpy), 'speed_mm_s': self.v * 1000,
                 'speed_deg_s': self.angular_velocity}
@@ -103,12 +108,93 @@ def bind_planning_thread(cpu):
     os.sched_setaffinity(0, {cpu})
 
 
-class MotionRunner:
-    def __init__(self, gateway, limits):
+def _wait_plans(futures, sample, started, cancelled):
+    # Wake on completion or a worker error. Wait at most 20 ms before
+    # polling the gateway while planners are still working.
+    pending = set(futures.values())
+    try:
+        while pending:
+            done, pending = wait(pending, timeout=.02, return_when=FIRST_EXCEPTION)
+            for future in done:
+                future.result()
+            if pending:
+                sample()
+            if time.monotonic() - started > 660:
+                raise JogError('planning_timeout', '规划和执行超过 660 秒预算')
+        return {key: future.result() for key, future in futures.items()}
+    except BaseException:
+        cancelled.set()
+        # A failed arm cancels its peer. Do not release a model still in use.
+        wait(futures.values())
+        raise
+
+
+class _RollingRunner:
+    def __init__(self, gateway, limits, trace=None):
+        self.trace = trace or PlanTrace()
         self.gateway, self.limits = gateway, limits
         validate_planning_cpu(limits.planning_cpu)
         self.blocked = False
 
+    @staticmethod
+    def _plan_arm(model, begin, side, command, cancelled, limits=Limits()):
+        source = RealDistanceSource(model, begin['positions'], side,
+            held_positions=begin['hold_reference']['positions'])
+        source.prepare_pose(command.pose(limits), cancelled)
+        return source
+
+    def _plan(self, pool, model, begin, commands, sample, started, cancelled):
+        futures = {side: pool.submit(self._plan_arm, model, begin, side, cmd, cancelled, self.limits)
+                   for side, cmd in commands.items()}
+        return _wait_plans(futures, sample, started, cancelled)
+
+    def _stream(self, pool, stream, sources, sample, started, cancelled):
+        deadline = time.monotonic() + stream.source.end_ns / 1e9 + 10
+        required = stream.parameters['replace_lead_ms']
+        while True:
+            snapshot = sample()['rolling']
+            stream.acknowledge(snapshot)
+            if stream.finished:
+                return
+            if time.monotonic() > deadline:
+                raise JogError('motion_timeout', 'Rolling 未在目标时间内结束')
+            finishing = cancelled.is_set()
+            if finishing and not stream.sequence:
+                raise JogError('cancelled', '首窗发送前已取消，未发布轨迹')
+            if stream.pending is None and not stream.final_sent:
+                before = time.monotonic()
+                future = pool.submit(stream.propose, snapshot['ros_time_ns'], np.zeros(6), finishing=finishing)
+                window = _wait_plans({'window': future}, sample, started, cancelled)['window']
+                compute_ms = (time.monotonic() - before) * 1000
+                if window is not None:
+                    latest = sample()['rolling']
+                    # Epoch, terminal state or freshness may change during preflight.
+                    stream.acknowledge(latest)
+                    now = latest['ros_time_ns']
+                    if cancelled.is_set() and not finishing:
+                        # Discard the unsent path. Replan a checked brake from
+                        # the last acknowledged prefix, if anything was sent.
+                        stream.proposed = None
+                        continue
+                    start = window['replace_from']['sec'] * 10**9 + window['replace_from']['nanosec']
+                    if start - now <= required * 10**6:
+                        raise JogError('rolling_late',
+                            f'接缝提前量 {(start-now)/1e6:.2f} ms，要求大于 {required} ms，'
+                            f'窗口准备耗时 {compute_ms:.2f} ms，未发布')
+                    result = self.gateway.publish(window)
+                    stream.sent(result)
+                    if self.trace.active is None:
+                        self.trace.begin(stream.origin, sources, cancelled)
+                    self.trace.record_window(elapsed_ms=(time.monotonic() - started) * 1000,
+                        compute_ms=compute_ms, lead_ms=result.get('lead_ms', (start-now)/1e6),
+                        required_ms=required)
+            if finishing:
+                time.sleep(1 / 30)
+            else:
+                cancelled.wait(1 / 30)
+
+
+class MotionRunner(_RollingRunner):
     def execute(self, command, cancelled, feedback=lambda _: None):
         if self.blocked:
             return Outcome(error_code='stop_unconfirmed', message='上次运动未确认停车，拒绝新目标')
@@ -119,7 +205,9 @@ class MotionRunner:
         last = None
 
         def sample(check=True):
-            nonlocal last
+            nonlocal last, stage
+            if stream is not None:
+                stage = 'decelerating' if cancelled.is_set() else 'moving'
             last = self.gateway.sample(check=check)
             feedback({'stage': stage, 'message': stage,
                       'actual_xyz': last['actual_xyz'], 'actual_rpy': last['actual_rpy'],
@@ -128,25 +216,6 @@ class MotionRunner:
                                                / source.end_ns)) if stream else 0.)})
             return last
 
-        def wait_plan(pool, function, *args, **kwargs):
-            future = pool.submit(function, *args, **kwargs)
-            try:
-                while not future.done():
-                    sample()
-                    if time.monotonic() - started > 660:
-                        cancelled.set()
-                        raise JogError('planning_timeout', '规划和执行超过 660 秒预算')
-                    time.sleep(.02)
-                return future.result()
-            except BaseException:
-                cancelled.set()
-                # Drain the running solver before the next goal may reuse its model.
-                try:
-                    future.result()
-                except Exception:
-                    pass
-                raise
-
         try:
             if cancelled.is_set():
                 raise JogError('cancelled', '目标在启动前已取消')
@@ -154,34 +223,13 @@ class MotionRunner:
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix='cartesian-plan',
                                     initializer=bind_planning_thread, initargs=(self.limits.planning_cpu,)) as pool:
                 stage = 'planning'
-                source = wait_plan(pool, RealDistanceSource, model, begin['positions'], command.arm,
-                                   held_positions=begin['hold_reference']['positions'])
-                wait_plan(pool, source.prepare_pose, command.pose(), cancelled)
+                planned = self._plan(pool, model, begin, {command.arm: command}, sample, started, cancelled)
+                source = planned[command.arm]
                 if cancelled.is_set():
                     raise JogError('cancelled', '规划已取消，未发布轨迹')
                 current = sample()
                 stream = CurrentStream(source, begin['parameters'], current['rolling']['ros_time_ns'] + 120_000_000)
-                deadline = time.monotonic() + source.end_ns / 1e9 + 10
-                while True:
-                    stage = 'decelerating' if cancelled.is_set() else 'moving'
-                    snapshot = sample()['rolling']
-                    stream.acknowledge(snapshot)
-                    if stream.finished:
-                        break
-                    if time.monotonic() > deadline:
-                        raise JogError('motion_timeout', 'Rolling 未在目标时间内结束')
-                    finishing = cancelled.is_set()
-                    window = wait_plan(pool, stream.propose, snapshot['ros_time_ns'], np.zeros(6), finishing=finishing)
-                    if window is not None:
-                        if cancelled.is_set() and not finishing:
-                            stream.proposed = None  # Publish a checked braking tail on the next iteration.
-                            continue
-                        now = sample()['rolling']['ros_time_ns']
-                        start = window['replace_from']['sec'] * 10**9 + window['replace_from']['nanosec']
-                        if start - now <= begin['parameters']['replace_lead_ms'] * 10**6:
-                            raise JogError('rolling_late', '求解完成后未来接缝提前量不足，未发布')
-                        stream.sent(self.gateway.publish(window))
-                    time.sleep(1 / 30)
+                self._stream(pool, stream, planned, sample, started, cancelled)
             stage = 'settling'
             outcome.error_code = 'cancelled' if cancelled.is_set() else ''
             outcome.message = '已取消，等待停车确认' if cancelled.is_set() else '轨迹结束，等待实测停稳'
@@ -191,6 +239,7 @@ class MotionRunner:
                 outcome.error_code = 'cancelled'
             outcome.message = str(exc)
         finally:
+            self.trace.end()
             # Stopping ceases future windows. RT-Control owns timeout braking;
             # only fresh terminal + standstill evidence permits another goal.
             try:
@@ -258,13 +307,8 @@ class DualOutcome:
     right_orientation_error_deg: float = math.nan
 
 
-class DualMotionRunner:
+class DualMotionRunner(_RollingRunner):
     """Run two Mink planners in parallel, then stream one synchronized window."""
-
-    def __init__(self, gateway, limits):
-        self.gateway, self.limits = gateway, limits
-        validate_planning_cpu(limits.planning_cpu)
-        self.blocked = False
 
     def execute(self, command, cancelled, feedback=lambda _: None):
         if self.blocked:
@@ -277,7 +321,9 @@ class DualMotionRunner:
         last = None
 
         def sample(check=True):
-            nonlocal last
+            nonlocal last, stage
+            if stream is not None:
+                stage = 'decelerating' if cancelled.is_set() else 'moving'
             last = self.gateway.sample(check=check)
             arms = last['actual_by_arm']
             feedback({'stage': stage, 'message': stage,
@@ -288,47 +334,6 @@ class DualMotionRunner:
                       'sequence': stream.sequence if stream else 0})
             return last
 
-        def wait_plan(pool, function, *args, **kwargs):
-            future = pool.submit(function, *args, **kwargs)
-            try:
-                while not future.done():
-                    sample()
-                    if time.monotonic() - started > 660:
-                        cancelled.set()
-                        raise JogError('planning_timeout', '双臂规划和执行超过 660 秒预算')
-                    time.sleep(.02)
-                return future.result()
-            except BaseException:
-                cancelled.set()
-                try:
-                    future.result()
-                except Exception:
-                    pass
-                raise
-
-        def wait_dual_plan(pool, model, begin):
-            commands = {'left': command.left, 'right': command.right}
-            futures = {
-                side: pool.submit(self._plan_arm, model, begin, side, commands[side], cancelled)
-                for side in ('left', 'right')
-            }
-            try:
-                while not all(future.done() for future in futures.values()):
-                    sample()
-                    if time.monotonic() - started > 660:
-                        cancelled.set()
-                        raise JogError('planning_timeout', '双臂规划和执行超过 660 秒预算')
-                    time.sleep(.02)
-                return {side: future.result() for side, future in futures.items()}
-            except BaseException:
-                cancelled.set()
-                for future in futures.values():
-                    try:
-                        future.result()
-                    except Exception:
-                        pass
-                raise
-
         try:
             if cancelled.is_set():
                 raise JogError('cancelled', '目标在启动前已取消')
@@ -336,40 +341,24 @@ class DualMotionRunner:
             with ThreadPoolExecutor(max_workers=2, thread_name_prefix='cartesian-plan',
                                     initializer=bind_planning_thread, initargs=(self.limits.planning_cpu,)) as pool:
                 stage = 'planning_left_right'
-                planned = wait_dual_plan(pool, model, begin)
+                planned = self._plan(pool, model, begin, {'left': command.left, 'right': command.right},
+                                     sample, started, cancelled)
                 source = SynchronizedDualSource(planned['left'], planned['right'])
                 if cancelled.is_set():
                     raise JogError('cancelled', '双臂规划已取消，未发布轨迹')
                 current = sample()
                 stream = CurrentStream(source, begin['parameters'], current['rolling']['ros_time_ns'] + 120_000_000)
-                deadline = time.monotonic() + source.end_ns / 1e9 + 10
-                while True:
-                    stage = 'decelerating' if cancelled.is_set() else 'moving'
-                    snapshot = sample()['rolling']
-                    stream.acknowledge(snapshot)
-                    if stream.finished:
-                        break
-                    if time.monotonic() > deadline:
-                        raise JogError('motion_timeout', 'Rolling 未在双臂目标时间内结束')
-                    finishing = cancelled.is_set()
-                    window = wait_plan(pool, stream.propose, snapshot['ros_time_ns'], np.zeros(6), finishing=finishing)
-                    if window is not None:
-                        if cancelled.is_set() and not finishing:
-                            stream.proposed = None
-                            continue
-                        now = sample()['rolling']['ros_time_ns']
-                        start = window['replace_from']['sec'] * 10**9 + window['replace_from']['nanosec']
-                        if start - now <= begin['parameters']['replace_lead_ms'] * 10**6:
-                            raise JogError('rolling_late', '双臂求解完成后未来接缝提前量不足，未发布')
-                        stream.sent(self.gateway.publish(window))
-                    time.sleep(1 / 30)
+                self._stream(pool, stream, planned, sample, started, cancelled)
             stage = 'settling'
             outcome.error_code = 'cancelled' if cancelled.is_set() else ''
             outcome.message = '已取消，等待双臂停车确认' if cancelled.is_set() else '双臂轨迹结束，等待实测停稳'
         except Exception as exc:
             outcome.error_code = getattr(exc, 'code', type(exc).__name__)
+            if cancelled.is_set() and outcome.error_code == 'input_cancelled':
+                outcome.error_code = 'cancelled'
             outcome.message = str(exc)
         finally:
+            self.trace.end()
             try:
                 self.gateway.stop()
                 deadline = time.monotonic() + self.limits.stop_timeout_s
@@ -409,10 +398,3 @@ class DualMotionRunner:
                 self.blocked = True
                 outcome.error_code, outcome.message = 'stop_unconfirmed', f'{outcome.message}；停车检查失败：{exc}'
         return outcome
-
-    @staticmethod
-    def _plan_arm(model, begin, side, command, cancelled):
-        source = RealDistanceSource(model, begin['positions'], side,
-            held_positions=begin['hold_reference']['positions'])
-        source.prepare_pose(command.pose(), cancelled)
-        return source

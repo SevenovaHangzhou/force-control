@@ -15,7 +15,9 @@ class ArmConsole:
         self._clock = time.monotonic
         self.authority = ArmAuthority(3.)
         self._lock = self.authority.lock
-        self.robot = SimpleNamespace(positions={}, feedback_at=-math.inf, enable_at=-math.inf,
+        self._last_stamp_ns = 0
+        self.robot = SimpleNamespace(positions={}, velocities={}, feedback_stamp_ns=0,
+                                     velocity_error='等待关节反馈', feedback_at=-math.inf, enable_at=-math.inf,
                                      enable_state='UNKNOWN')
         self.model = self.jog_output = None
         self.config = SimpleNamespace(max_feedback_age=.2)
@@ -38,6 +40,35 @@ class ArmConsole:
     def update(self, **values):
         with self._lock:
             vars(self.robot).update(values)
+
+    def receive_joints(self, names, positions, velocities, stamp_ns):
+        """Keep q and dq from exactly one message. Never reuse old dq for diagnostics."""
+        with self._lock:
+            state = self.robot
+            state.velocities = {}
+            state.feedback_stamp_ns = 0
+            if not names or len(names) != len(positions) or len(set(names)) != len(names):
+                state.velocity_error = '关节名称重复或位置反馈不完整'
+                return
+            now = self._clock()
+            if now - state.feedback_at > self.config.max_feedback_age:
+                self._last_stamp_ns = 0
+            # Preserve the existing position channel's receipt clock. Timestamp
+            # and velocity quality below gate only the read-only observer.
+            state.positions = dict(zip(names, positions))
+            state.feedback_at = now
+            if 0 < stamp_ns <= self._last_stamp_ns:
+                state.velocity_error = '关节时间戳重复或倒退'
+                return
+            if stamp_ns <= 0:
+                state.velocity_error = '关节反馈缺少时间戳'
+                return
+            self._last_stamp_ns = state.feedback_stamp_ns = stamp_ns
+            if len(velocities) != len(names):
+                state.velocity_error = '关节速度反馈缺失或不完整'
+                return
+            state.velocities = dict(zip(names, velocities))
+            state.velocity_error = ''
 
     def _permit_for(self, connection):
         owner = self.authority.owner()

@@ -8,12 +8,21 @@
 <header class="top"><strong>18130 · 末端笛卡尔控制</strong><span id="connection">连接中</span><span id="lease-state">未持有控制权</span></header>
 <main>
 <section class="model glass"><div class="section-head"><h1>完整机器人 · TCP 轨迹</h1><div class="actions"><button id="fit" class="btn sm">查看整机</button><button id="focus" class="btn sm">聚焦 TCP</button><button id="clear" class="btn sm">清除轨迹</button></div></div><div id="model-view"></div><p id="model-status" class="muted">等待 ROS 2 节点提供完整模型</p><div class="telemetry"><span>X <b id="x">—</b> mm</span><span>Y <b id="y">—</b> mm</span><span>Z <b id="z">—</b> mm</span><span>RPY <b id="rpy-view">—</b></span></div>
-<section class="limit-card" aria-live="polite"><div class="limit-head"><strong>TCP XYZ 局部限幅</strong><span id="limit-state">停止姿态 · 等待刷新</span></div><div id="limit-rows"><span class="muted">停止后计算当前姿态的连续可行范围</span></div><p id="limit-note">运动期间保持上一次结果，停止后重新计算。</p></section></section>
+<section class="limit-card" aria-live="polite"><div class="limit-head"><strong>TCP XYZ 局部限幅</strong><span id="limit-state">停止姿态 · 等待刷新</span></div><div id="limit-rows"><span class="muted">停止后计算当前姿态的连续可行范围</span></div><p id="limit-note">运动期间保持上一次结果，停止后重新计算。</p></section>
+<section class="limit-card acceleration" aria-labelledby="acc-title">
+  <div class="limit-head"><strong id="acc-title">TCP 加速度余量</strong><span id="acc-reference">等待反馈</span></div>
+  <div id="acc-values" hidden>
+    <div><span>线加速度 · 规划余量</span><strong id="acc-linear"></strong><small id="acc-linear-axis"></small></div>
+    <div><span>角加速度 · 规划余量</span><strong id="acc-angular"></strong><small id="acc-angular-axis"></small></div>
+  </div>
+  <p id="acc-note">等待节点提供加速度诊断</p>
+  <p id="acc-plan" hidden></p>
+</section></section>
 <section class="control glass"><div class="section-head"><div><p class="eyebrow">CONTROLLED GATEWAY</p><h2>绝对 TCP 目标</h2></div><span id="motion-state" class="pill">等待连接</span></div>
 <div class="row"><label>机械臂<select id="arm" class="field"><option value="left">左臂</option><option value="right">右臂</option></select></label><label>线速度<input id="speed" class="field" type="number" min=".0005" max=".05" step=".0005" value=".01"> m/s</label><label>角速度<input id="angular" class="field" type="number" min=".1" max="5" step=".1" value="3"> °/s</label></div>
 <div class="pose-grid"><label>X<input id="px" class="field" type="number" step=".001" value="0"></label><label>Y<input id="py" class="field" type="number" step=".001" value="0"></label><label>Z<input id="pz" class="field" type="number" step=".001" value="0"></label><label>Roll<input id="rr" class="field" type="number" step=".1" value="0"></label><label>Pitch<input id="rp" class="field" type="number" step=".1" value="0"></label><label>Yaw<input id="ry" class="field" type="number" step=".1" value="0"></label></div>
 <div class="actions"><button id="acquire" class="btn primary">获取控制权</button><button id="arm-control" class="btn go" disabled>开启控制</button><button id="send" class="btn go" disabled>发送绝对目标</button><button id="stop" class="btn stop" disabled>停止</button></div>
-<div class="relative"><h3>相对 TCP 移动</h3><p class="muted">单位为 mm，点击一次生成一个绝对目标。运动中的目标会被节点拒绝，避免叠加发布。</p><div class="pad"><button data-axis="x" data-sign="1" class="btn jog">X +</button><button data-axis="y" data-sign="1" class="btn jog">Y +</button><button data-axis="z" data-sign="1" class="btn jog">Z +</button><button data-axis="x" data-sign="-1" class="btn jog">X −</button><button data-axis="y" data-sign="-1" class="btn jog">Y −</button><button data-axis="z" data-sign="-1" class="btn jog">Z −</button></div></div>
+<div class="relative"><h3>相对 TCP 移动</h3><p class="muted">每次从所选臂的实测 TCP 沿基座轴移动 5 mm，保持当前姿态。停稳后可再次移动。</p><div class="pad"><button data-axis="x" data-sign="1" class="btn jog">X +</button><button data-axis="y" data-sign="1" class="btn jog">Y +</button><button data-axis="z" data-sign="1" class="btn jog">Z +</button><button data-axis="x" data-sign="-1" class="btn jog">X −</button><button data-axis="y" data-sign="-1" class="btn jog">Y −</button><button data-axis="z" data-sign="-1" class="btn jog">Z −</button></div></div>
 <pre id="message" class="message">浏览器只连接 Web Gateway，未直接连接 DDS。</pre></section>
 <section class="status glass"><div class="section-head"><h2>运行状态</h2><span id="authority">—</span></div><dl><div><dt>控制器</dt><dd>仅接受节点 Action 转发</dd></div><div><dt>结果</dt><dd id="result">—</dd></div><div><dt>模型</dt><dd id="model-state">未加载</dd></div></dl></section>
 </main>

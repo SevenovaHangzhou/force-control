@@ -12,6 +12,7 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 from robot_cartesian_interfaces.action import MoveCartesian, MoveDualCartesian
 from robot_cartesian_interfaces.srv import ComputeCartesianReach
 from std_msgs.msg import String
@@ -23,6 +24,7 @@ from robot_cartesian_motion.arm.model import resolve_mesh
 from robot_cartesian_motion.arm.rolling_output import RollingOutput
 from robot_cartesian_motion.arm.ros_bridge import RosBridge
 from robot_cartesian_motion.cartesian.runtime import load_settings
+from .acceleration_monitor import AccelerationMonitor, ObservationSummary
 from .gateway import Gateway
 from .motion import Command, DualCommand, DualMotionRunner, Limits, MotionRunner
 
@@ -42,6 +44,7 @@ class CartesianMotionNode(Node):
         self.console = None
         self.gateway = None
         self.dual_runner = None
+        self._acceleration_timer = None
         if runner is None:
             settings_path = self.declare_parameter('jog_config', '').value
             joint_topic = self.declare_parameter('joint_state_topic', '/joint_states').value
@@ -58,7 +61,13 @@ class CartesianMotionNode(Node):
                 lambda: self.count_publishers('/rt/arms/rolling/target_batch'))
             runner = MotionRunner(gateway, self.limits)
             self.gateway = gateway
-            self.dual_runner = DualMotionRunner(gateway, self.limits)
+            self.dual_runner = DualMotionRunner(gateway, self.limits, runner.trace)
+            self._summary = ObservationSummary()
+            self._monitor = AccelerationMonitor(self.console, self.bridge, settings, self.limits, runner.trace)
+            self._acceleration = self.create_publisher(String, '~/acceleration',
+                QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT))
+            # Default mutually exclusive callback group prevents overlapping samples.
+            self._acceleration_timer = self.create_timer(.2, self._observe_acceleration)
         self.runner = runner
         self._status = self.create_publisher(String, '~/status', 10)
         self._action = ActionServer(self, MoveCartesian, '~/move', self._execute,
@@ -74,6 +83,20 @@ class CartesianMotionNode(Node):
         self._authority_timer = self.create_timer(.1, self._poll_authority,
             callback_group=self._group) if self.bridge else None
         self.get_logger().info('Ready: ~/move, no startup motion or mode switch')
+
+    def _observe_acceleration(self):
+        try:
+            snapshot = self._monitor.snapshot(
+                busy=self._busy, blocked=self.runner.blocked or self.dual_runner.blocked)
+            data = json.dumps(snapshot, ensure_ascii=False, allow_nan=False)
+            summary = self._summary.update(snapshot)
+            if summary:
+                self.get_logger().info('TCP 加速度旁路摘要 ' + json.dumps(summary, ensure_ascii=False,
+                                                                    allow_nan=False))
+        except Exception as exc:
+            self.get_logger().warning(f'加速度旁路诊断失败 {exc}', throttle_duration_sec=5.)
+            data = json.dumps({'shadow': True, 'reason': '加速度旁路诊断不可用'})
+        self._acceleration.publish(String(data=data))
 
     def _poll_authority(self):
         if self.console:
@@ -144,7 +167,8 @@ class CartesianMotionNode(Node):
             raw = vars(outcome).copy()
             values = {key: None if isinstance(value, float) and not math.isfinite(value) else value
                       for key, value in raw.items()}
-            result = MoveDualCartesian.Result(**values)
+            self._status.publish(String(data=json.dumps(values, ensure_ascii=False, allow_nan=False)))
+            result = MoveDualCartesian.Result(**raw)
             if outcome.success:
                 handle.succeed()
             elif handle.is_cancel_requested and outcome.stopped:
@@ -179,6 +203,8 @@ class CartesianMotionNode(Node):
 
     def close(self):
         self._cancel.set()
+        if self._acceleration_timer:
+            self.destroy_timer(self._acceleration_timer)
         if self._authority_timer:
             self.destroy_timer(self._authority_timer)
         self._action.destroy()

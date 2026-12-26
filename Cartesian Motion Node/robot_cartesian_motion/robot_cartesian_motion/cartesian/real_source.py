@@ -62,7 +62,7 @@ class RealRollingSource:
         self.freeze = mink.DofFreezingTask(model.model, frozen)
         self.limits = [mink.ConfigurationLimit(model.model),
                        mink.VelocityLimit(model.model, dict(zip(model.names, self.speed_limits))),
-                       model.collision.limit]
+                       model.collision.new_limit()]
         model.collision.check_configuration(self.config)
         self.stop_knots = None
         self.stop_until_ns = None

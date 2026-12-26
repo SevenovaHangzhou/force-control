@@ -2,6 +2,7 @@ import * as THREE from './vendor/three.module.min.js';
 import {OrbitControls} from './vendor/OrbitControls.js';
 import URDFLoader from './vendor/URDFLoader.js';
 import {parseRobot} from './mesh_loading.mjs';
+import {loadDisplayMeshes} from './display-mesh.mjs';
 import {TcpOverlay} from './tcp-overlay.mjs';
 
 const TRAIL_LIMIT = 4000;
@@ -94,6 +95,16 @@ export class ModelView {
       if (!this.loaded && !this.failedMeshes.size) this.status(`机器人网格加载中 · ${loaded}/${total}；首次加载取决于模型大小与网络速度`);
     };
     const loader = new URDFLoader(manager);
+    this.status('正在加载整机显示模型…');
+    const meshes = await loadDisplayMeshes(this.modelHash);
+    if (meshes) {
+      const original = loader.defaultMeshLoader.bind(loader);
+      loader.defaultMeshLoader = (path, manager, material, done) => {
+        const geometry = meshes.get(path);
+        if (!geometry) return original(path, manager, material, done);
+        done(new THREE.Mesh(geometry, material));
+      };
+    }
     this.robot = await parseRobot(loader, info.urdf, 2, (loaded, total) => {
       this.status(`整机网格 ${loaded} / ${total}`);
     });
@@ -101,16 +112,17 @@ export class ModelView {
     if (!this.frame) throw new Error('模型中缺少点动参考系，无法对齐轨迹');
     this.scene.add(this.robot);
     this.attachVisuals();
-    if (this.lastState) this.update(this.lastState);
-    this.fit();
     this.robot.traverse(child => {
       if (child.isMesh && child !== this.marker) {
-        child.material = new THREE.MeshStandardMaterial({color: 0xb9c8c8, metalness: .2, roughness: .55});
+        child.material = new THREE.MeshStandardMaterial({color: 0xb9c8c8, metalness: .2, roughness: .55,
+          flatShading: !child.geometry.hasAttribute('normal')});
       }
     });
     if (this.lastState) this.update(this.lastState);
     this.fit();
     if (this.failedMeshes.size) throw new Error('部分模型 mesh 未能加载');
+    this.renderer.domElement.dataset.meshCount = String(this.robot.userData.loading.mesh_count);
+    this.renderer.domElement.dataset.meshSource = meshes ? 'display' : 'original';
     this.loaded = true;
     this.status('完整机器人已加载 · 左右 TCP 亮光轨迹 · 限幅在停止后刷新');
   }
@@ -172,11 +184,14 @@ export class ModelView {
   }
 
   update(state) {
+    // A static preview has no joint samples. Avoid a new render and a false
+    // trail to the origin on every gateway heartbeat.
+    if (!state.feedback_fresh && !state.model_q_rad?.length && !state.q_rad?.length) return;
     this.needsDraw = true;
     this.lastState = state;
     if (!this.robot || !this.frame || !state.tcp_mm) return;
     if (this.modelHash && state.model_hash !== this.modelHash) { this.status('显示模型与状态身份不一致'); return; }
-    const changed = this.currentIdentity !== state.model_identity;
+    const changed = this.currentIdentity !== state.model_identity || this.tipName !== state.tip;
     if (changed) {
       const frame = this.robot.links[state.frame], selectedTip = this.robot.links[state.tip];
       if (!frame || !selectedTip) { this.status('所选臂的参考系或 TCP 缺失'); return; }
@@ -194,7 +209,7 @@ export class ModelView {
       }
     }
     this.activeLinks.clear();
-    const firstJoint = (state.joint_names || [])[0];
+    const firstJoint = (state.joint_names || []).find(name => name.startsWith(`${state.selected_arm}_`));
     if (firstJoint) this.robot.joints[firstJoint]?.traverse(child => { if (child.isMesh) this.activeLinks.add(child); });
     this.robot.traverse(child => {
       if (child.isMesh && child !== this.marker) child.material.color.setHex(this.activeLinks.has(child) ? 0x99d9c1 : 0xb9c8c8);
@@ -206,7 +221,9 @@ export class ModelView {
     });
     this.robot.updateMatrixWorld(true);
     this.reachOverlay.update(this.robot, state);
-    const selectedPosition = new THREE.Vector3(...state.tcp_mm.map(v => v / 1000));
+    const selectedPosition = state.feedback_fresh
+      ? new THREE.Vector3(...state.tcp_mm.map(v => v / 1000))
+      : this.frame.worldToLocal(this.robot.links[state.tip].localToWorld(this.tcpOffset.clone()));
     const selected = state.selected_arm || 'left';
     const positions = {[selected]: selectedPosition};
     for (const side of ['left', 'right']) {

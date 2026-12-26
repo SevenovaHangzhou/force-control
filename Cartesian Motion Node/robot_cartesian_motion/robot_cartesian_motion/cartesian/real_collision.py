@@ -12,6 +12,7 @@ from mink.limits import Constraint
 import mujoco
 import numpy as np
 
+from .cubic import stationary_points
 from .errors import JogError
 
 
@@ -55,11 +56,9 @@ class ArmCollision:
         pairs += [(group, group) for group in geoms.values()]
         self.scope = ((['between_arms'] if len(geoms) == 2 else []) +
                       [s + '_self' for s in geoms])
-        self.limit = DisplacementCollisionLimit(
-            model, pairs, gain=policy.gain,
-            minimum_distance_from_collisions=policy.minimum_distance_m,
-            collision_detection_distance=policy.detection_distance_m)
-        self.pairs = sorted(self.limit.geom_id_pairs)
+        self._groups = pairs
+        self.pairs = sorted(self.new_limit().geom_id_pairs)
+        self._pair_indices = np.asarray(self.pairs, dtype=np.intp).reshape(-1, 2)
         self.counts = {s: 0 for s in ('between_arms', 'left_self', 'right_self')}
         for a, b in self.pairs:
             left_a, left_b = a in geoms.get('left', []), b in geoms.get('left', [])
@@ -85,6 +84,19 @@ class ArmCollision:
         # path require feedback; an independent arm or mount still does.
         required = set().union(*(ancestors[a] ^ ancestors[b] for a, b in self.pairs))
         self.feedback_names = tuple(sorted(required))
+
+    @property
+    def limit(self):
+        """Compatibility for consumers that obtain a limit at solver setup."""
+        return self.new_limit()
+
+    def new_limit(self):
+        # Mink reuses writable distance, contact-normal and Jacobian buffers.
+        # Each planning source needs its own instance, even on the same CPU.
+        return DisplacementCollisionLimit(
+            self.model, self._groups, gain=self.policy.gain,
+            minimum_distance_from_collisions=self.policy.minimum_distance_m,
+            collision_detection_distance=self.policy.detection_distance_m)
 
     def info(self):
         return {'enabled': True, 'scope': list(self.scope),
@@ -156,25 +168,26 @@ class ArmCollision:
                    'scope': list(self.scope),
                    'distance_queries': 0, 'minimum_sampled_distance_m': p.detection_distance_m,
                    'distance_cap_m': p.detection_distance_m}
+        critical_at, critical_q = stationary_points(curve)
+        ends = curve(curve.x)
+        centers = curve((curve.x[1:] + curve.x[:-1]) * .5)
+        if not np.isfinite(centers).all() or not np.isfinite(ends).all():
+            raise JogError('collision_curve', '碰撞复核收到非有限轨迹')
+        excursions = np.maximum.reduce((np.abs(ends[:-1] - centers), np.abs(ends[1:] - centers),
+                                        np.abs(critical_q[0] - centers), np.abs(critical_q[1] - centers)))
         for index, (begin, end) in enumerate(zip(curve.x, curve.x[1:])):
-            c = curve.c[:, index]
-            critical = [[] for _ in self.names]
-            for axis in range(len(self.names)):
-                for root in np.roots([3*c[0, axis], 2*c[1, axis], c[2, axis]]):
-                    if abs(root.imag) < 1e-12 and 0 < root.real < end - begin:
-                        critical[axis].append(float(begin + root.real))
-            pending = [(float(begin), float(end), self.pairs, 0)]
+            pending = [(float(begin), float(end), self._pair_indices, 0)]
             while pending:
                 low, high, pairs, depth = pending.pop()
                 middle = (low + high) / 2
-                center = curve(middle)
-                if not np.isfinite(center).all():
-                    raise JogError('collision_curve', '碰撞复核收到非有限轨迹')
-                excursion = np.maximum(np.abs(curve(low) - center), np.abs(curve(high) - center))
-                for axis, roots in enumerate(critical):
-                    for at in roots:
-                        if low < at < high:
-                            excursion[axis] = max(excursion[axis], abs(curve(at)[axis] - center[axis]))
+                center, excursion = centers[index], excursions[index]
+                if depth:
+                    center = curve(middle)
+                    excursion = np.maximum(np.abs(curve(low) - center), np.abs(curve(high) - center))
+                    times = critical_at[:, index]
+                    interior = np.where((low < times) & (times < high),
+                                        np.abs(critical_q[:, index] - center), 0.)
+                    excursion = np.maximum(excursion, interior.max(axis=0))
                 motion = self.motion_weights @ excursion
                 q = qbase.copy()
                 q[self.qadr] = center
@@ -182,25 +195,29 @@ class ArmCollision:
                 summary['interval_checks'] += 1
                 if summary['interval_checks'] > p.max_interval_checks:
                     raise JogError('collision_uncertain', '碰撞区间检查预算耗尽，拒绝轨迹')
+                # Broad phase only. Keep the same sphere test, distance cap,
+                # exact MuJoCo queries and recursive proof for every survivor.
+                first, second = pairs.T
+                bounds = p.minimum_distance_m + motion[first] + motion[second] + p.numerical_tolerance_m
+                caps = np.maximum(bounds, p.detection_distance_m)
+                xyz, radii = check.data.geom_xpos, self.model.geom_rbound
+                gaps = np.linalg.norm(xyz[first] - xyz[second], axis=1) - radii[first] - radii[second]
+                if not np.isfinite(gaps).all() or not np.isfinite(bounds).all():
+                    raise JogError('collision_distance', '碰撞运动界或几何距离无效')
                 unresolved = []
-                for a, b in pairs:
-                    bound = p.minimum_distance_m + motion[a] + motion[b] + p.numerical_tolerance_m
-                    # A bounding sphere is sufficient to prove distant pairs.
-                    sphere_gap = (np.linalg.norm(check.data.geom_xpos[a] - check.data.geom_xpos[b])
-                                  - self.model.geom_rbound[a] - self.model.geom_rbound[b])
-                    if sphere_gap >= max(bound, p.detection_distance_m):
-                        continue
-                    cap = max(bound, p.detection_distance_m)
-                    distance = self._distance(check.data, a, b, cap)
+                for k in np.flatnonzero(gaps < caps):
+                    a, b = pairs[k]
+                    distance = self._distance(check.data, int(a), int(b), float(caps[k]))
                     summary['distance_queries'] += 1
                     summary['minimum_sampled_distance_m'] = min(summary['minimum_sampled_distance_m'], distance)
                     if distance < p.minimum_distance_m:
                         self._reject(a, b, distance)
-                    if distance < bound:
-                        unresolved.append((a, b))
+                    if distance < bounds[k]:
+                        unresolved.append(k)
                 if unresolved:
                     if depth >= p.max_subdivision_depth:
                         raise JogError('collision_uncertain', '区间细分后仍无法证明碰撞余量，拒绝轨迹')
-                    pending.extend([(low, middle, unresolved, depth + 1),
-                                    (middle, high, unresolved, depth + 1)])
+                    remaining = pairs[unresolved]
+                    pending.extend([(low, middle, remaining, depth + 1),
+                                    (middle, high, remaining, depth + 1)])
         return summary

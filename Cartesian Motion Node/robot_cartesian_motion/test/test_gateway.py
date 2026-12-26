@@ -60,7 +60,9 @@ def test_production_gateway_retains_hold_anchor_and_resource_until_terminal(mode
     window = {'replace_from': {'sec': at // 10**9, 'nanosec': at % 10**9}, 'final': True,
         'points': [{'time_from_start': {'sec': 0, 'nanosec': t},
                     'positions': [0.] * 14, 'velocities': [0.] * 14} for t in (0, 20_000_000)]}
-    assert gateway.publish(window)['send_result'] == 0
+    result = gateway.publish(window)
+    assert result['send_result'] == 0
+    assert model.parameters['replace_lead_ms'] <= result['lead_ms'] <= 120.
     count = 2
     with pytest.raises(JogError, match='发布者'):
         gateway.publish(window)

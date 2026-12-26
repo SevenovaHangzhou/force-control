@@ -156,11 +156,11 @@ class RollingOutput:
             if not self._feedback_ready() or not c.can_stream():
                 raise ConsoleError("rolling_interrupted", "反馈、使能、发布者或 Rolling 激活状态已改变")
             window = body["window"]
-            self._validate(window)
+            lead_ms = self._validate(window)
             result = self.sender.send(window)
             if result == int(self.sender.SendResult.SENT):
                 self.started = True
-            return {"send_result": result, "rolling": self.snapshot()}
+            return {"send_result": result, "rolling": self.snapshot(), "lead_ms": lead_ms}
 
     def _validate(self, window):
         parameters = self.bridge.rolling_parameters
@@ -182,15 +182,18 @@ class RollingOutput:
                     type(v) not in (int, float) or not math.isfinite(v) for v in values
                 ):
                     raise ValueError("invalid Rolling joint values")
-        now = self.sender.status()["ros_time_ns"]
-        if start < now + parameters["replace_lead_ms"] * 10**6:
-            raise ConsoleError("jog_late", "未来轨迹接缝已过期")
-        if start + previous > now + parameters["max_horizon_ms"] * 10**6:
-            raise ValueError("Rolling horizon exceeded")
         if window["final"] and any(v != 0 for v in points[-1]["velocities"]):
             raise ValueError("final window must end at rest")
         if not self.started:
             self._validate_start(points)
+        # Include the first-window hold check in the last pre-send time read.
+        now = self.sender.status()["ros_time_ns"]
+        if start < now + parameters["replace_lead_ms"] * 10**6:
+            raise ConsoleError("jog_late", f"发送前接缝提前量 {(start-now)/1e6:.2f} ms，"
+                               f"低于要求 {parameters['replace_lead_ms']} ms")
+        if start + previous > now + parameters["max_horizon_ms"] * 10**6:
+            raise ValueError("Rolling horizon exceeded")
+        return (start - now) / 1e6
 
     def _validate_start(self, points):
         reference = self.hold_reference

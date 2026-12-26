@@ -168,10 +168,10 @@ class RosBridge(Node):
         self.rolling_parameters_at = time.monotonic()
 
     def _joint_states(self, message: JointState) -> None:
-        if self.console is None or len(message.name) != len(message.position):
-            return
-        positions = dict(zip(message.name, message.position))
-        self.console.update(positions=positions, feedback_at=time.monotonic())
+        if self.console is not None:
+            stamp = message.header.stamp
+            self.console.receive_joints(message.name, message.position, message.velocity,
+                                        stamp.sec * 10**9 + stamp.nanosec)
 
     def _diagnostics(self, message: DiagnosticArray) -> None:
         for status in message.status:

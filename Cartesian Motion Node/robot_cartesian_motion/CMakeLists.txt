@@ -18,6 +18,10 @@ install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 install(FILES README.md DESTINATION share/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_rolling_preflight test/test_rolling_preflight.py TIMEOUT 60
+    APPEND_ENV "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}")
+  ament_add_pytest_test(test_acceleration test/test_acceleration.py TIMEOUT 60
+    APPEND_ENV "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}")
   ament_add_pytest_test(test_motion test/test_motion.py TIMEOUT 60
     APPEND_ENV "PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}")
   ament_add_pytest_test(test_gateway test/test_gateway.py TIMEOUT 60

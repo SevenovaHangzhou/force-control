@@ -6,3 +6,6 @@ install/
 log/
 *.log
 .venv/
+
+# Derived from deployed visual meshes.
+/web_tool/public/display/

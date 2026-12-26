@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.interpolate import CubicHermiteSpline
 
+from .cubic import stationary_points
 from .errors import JogError
 from .failure import violation
 
@@ -33,39 +34,41 @@ def validate_window(knots, lower, upper, speed, acceleration, jerk, *, joint_nam
     if a.shape != q.shape or not np.isfinite(a).all():
         raise JogError('rolling_seam', 'Rolling 接缝加速度数据无效')
     curve = CubicHermiteSpline(times, q, v, axis=0)
-    for i, (begin, end) in enumerate(zip(times, times[1:])):
-        dt = end - begin
-        c3, c2, c1, c0 = curve.c[:, i]
-        a0, a1 = 2 * c2, 2 * c2 + 6 * c3 * dt
-        seam = np.maximum(np.abs(a0 - knots[i].a), np.abs(a1 - knots[i + 1].a))
-        for quantity, values, limits, tolerance, code in (
-                ('seam_acceleration', seam, np.zeros(axes_count), 2e-7, 'rolling_seam'),
-                ('acceleration', np.maximum(np.abs(a0), np.abs(a1)), acceleration, 2e-7, 'rolling_dynamics'),
-                ('jerk', np.abs(6 * c3), jerk, 2e-6, 'rolling_dynamics')):
-            axes = np.flatnonzero(values > limits + tolerance)
-            if len(axes):
-                axis = int(axes[0])
-                violation(code, quantity, axis, i, knots, values[axis],
-                          limits[axis] + tolerance if quantity == 'seam_acceleration' else limits[axis], joint_names)
-        for axis in range(axes_count):
-            positions = [c0[axis], q[i + 1, axis]]
-            velocities = [c1[axis], v[i + 1, axis]]
-            # Position extrema occur at v=0; velocity extrema occur at a=0.
-            roots = (np.roots([3 * c3[axis], 2 * c2[axis], c1[axis]])
-                     if c3[axis] != 0 or c2[axis] != 0 else ())
-            for root in roots:
-                if abs(root.imag) < 1e-10 and 0 < root.real < dt:
-                    t = root.real
-                    positions.append(((c3[axis] * t + c2[axis]) * t + c1[axis]) * t + c0[axis])
-            if abs(c3[axis]) > 1e-15:
-                t = -c2[axis] / (3 * c3[axis])
-                if 0 < t < dt:
-                    velocities.append((3 * c3[axis] * t + 2 * c2[axis]) * t + c1[axis])
-            for quantity, value, limit, exceeded in (
-                    ('position_lower', min(positions), lower[axis], min(positions) < lower[axis] - 1e-10),
-                    ('position_upper', max(positions), upper[axis], max(positions) > upper[axis] + 1e-10),
-                    ('speed', max(map(abs, velocities)), speed[axis], max(map(abs, velocities)) > speed[axis] + 1e-8)):
-                if exceeded:
-                    violation('rolling_dynamics', quantity, axis, i, knots, value, limit, joint_names)
+    dt = np.diff(times)[:, None]
+    c3, c2, c1, _ = curve.c
+    _, extrema = stationary_points(curve)
+    qmin = np.minimum.reduce((q[:-1], q[1:], extrema[0], extrema[1]))
+    qmax = np.maximum.reduce((q[:-1], q[1:], extrema[0], extrema[1]))
+    a0, a1 = 2*c2, 2*c2 + 6*c3*dt
+    seam = np.maximum(np.abs(a0 - a[:-1]), np.abs(a1 - a[1:]))
+    # A velocity peak can occur at an endpoint or a zero of acceleration.
+    with np.errstate(over='ignore'):
+        t = np.divide(-c2, 3*c3, out=np.zeros_like(c2), where=c3 != 0.)
+    t = np.where((t > 0.) & (t < dt), t, 0.)
+    vmax = np.maximum.reduce((np.abs(v[:-1]), np.abs(v[1:]), np.abs((3*c3*t + 2*c2)*t + c1)))
+    if not np.isfinite([a0, a1, seam, vmax]).all():
+        raise JogError('rolling_interpolation', '三次插值导数非有限值')
+    # Preserve the earliest segment and the original within-segment error
+    # ordering. Only enter the scalar diagnostic path on a failed check.
+    checks = (
+        ('seam_acceleration', seam, np.zeros(axes_count), 2e-7, 'rolling_seam'),
+        ('acceleration', np.maximum(np.abs(a0), np.abs(a1)), acceleration, 2e-7, 'rolling_dynamics'),
+        ('jerk', np.abs(6*c3), jerk, 2e-6, 'rolling_dynamics'),
+        ('position_lower', qmin, lower, 1e-10, 'rolling_dynamics'),
+        ('position_upper', qmax, upper, 1e-10, 'rolling_dynamics'),
+        ('speed', vmax, speed, 1e-8, 'rolling_dynamics'),
+    )
+    failed = np.stack([values < limit - tol if name == 'position_lower' else values > limit + tol
+                       for name, values, limit, tol, _ in checks], axis=1)
+    if failed.any():
+        i = int(np.argmax(failed.any(axis=(1, 2))))
+        if failed[i, :3].any():
+            check, axis = np.argwhere(failed[i, :3])[0]
+        else:
+            axis, check = np.argwhere(failed[i, 3:].T)[0]
+            check += 3
+        name, values, limits, tol, code = checks[check]
+        limit = tol if name == 'seam_acceleration' else limits[axis]
+        violation(code, name, int(axis), i, knots, values[i, axis], limit, joint_names)
     # Local jerk-limited braking and STOP_POSITION_GUARD are owned by RT-Control.
     return curve
