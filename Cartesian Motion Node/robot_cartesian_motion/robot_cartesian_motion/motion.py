@@ -198,3 +198,193 @@ class MotionRunner:
                 self.blocked = True
                 outcome.error_code, outcome.message = 'stop_unconfirmed', f'{outcome.message}；停车检查失败：{exc}'
         return outcome
+
+@dataclass(frozen=True)
+class DualCommand:
+    left: Command
+    right: Command
+
+    @classmethod
+    def parse(cls, request, limits):
+        from types import SimpleNamespace
+        frame_id = request.frame_id
+        return cls(
+            Command.parse(SimpleNamespace(arm='left', frame_id=frame_id, xyz=request.left_xyz,
+                rpy=request.left_rpy, v=request.left_v,
+                angular_velocity=request.left_angular_velocity), limits),
+            Command.parse(SimpleNamespace(arm='right', frame_id=frame_id, xyz=request.right_xyz,
+                rpy=request.right_rpy, v=request.right_v,
+                angular_velocity=request.right_angular_velocity), limits),
+        )
+
+
+@dataclass
+class DualOutcome:
+    success: bool = False
+    error_code: str = ''
+    message: str = ''
+    stopped: bool = False
+    left_actual_xyz: tuple = (0., 0., 0.)
+    right_actual_xyz: tuple = (0., 0., 0.)
+    left_position_error_m: float = math.nan
+    right_position_error_m: float = math.nan
+    left_orientation_error_deg: float = math.nan
+    right_orientation_error_deg: float = math.nan
+
+
+class DualMotionRunner:
+    """Run two Mink planners in parallel, then stream one synchronized window."""
+
+    def __init__(self, gateway, limits):
+        self.gateway, self.limits = gateway, limits
+        self.blocked = False
+
+    def execute(self, command, cancelled, feedback=lambda _: None):
+        if self.blocked:
+            return DualOutcome(error_code='stop_unconfirmed', message='上次运动未确认停车，拒绝新目标')
+        outcome = DualOutcome()
+        stream = None
+        source = None
+        stage = 'preparing'
+        started = time.monotonic()
+        last = None
+
+        def sample(check=True):
+            nonlocal last
+            last = self.gateway.sample(check=check)
+            arms = last['actual_by_arm']
+            feedback({'stage': stage, 'message': stage,
+                      'left_actual_xyz': arms['left']['xyz'],
+                      'right_actual_xyz': arms['right']['xyz'],
+                      'progress': (min(1., max(0., (last['rolling']['ros_time_ns'] - stream.origin)
+                                               / source.end_ns)) if stream else 0.),
+                      'sequence': stream.sequence if stream else 0})
+            return last
+
+        def wait_plan(pool, function, *args, **kwargs):
+            future = pool.submit(function, *args, **kwargs)
+            try:
+                while not future.done():
+                    sample()
+                    if time.monotonic() - started > 660:
+                        cancelled.set()
+                        raise JogError('planning_timeout', '双臂规划和执行超过 660 秒预算')
+                    time.sleep(.02)
+                return future.result()
+            except BaseException:
+                cancelled.set()
+                try:
+                    future.result()
+                except Exception:
+                    pass
+                raise
+
+        def wait_dual_plan(pool, model, begin):
+            commands = {'left': command.left, 'right': command.right}
+            futures = {
+                side: pool.submit(self._plan_arm, model, begin, side, commands[side], cancelled)
+                for side in ('left', 'right')
+            }
+            try:
+                while not all(future.done() for future in futures.values()):
+                    sample()
+                    if time.monotonic() - started > 660:
+                        cancelled.set()
+                        raise JogError('planning_timeout', '双臂规划和执行超过 660 秒预算')
+                    time.sleep(.02)
+                return {side: future.result() for side, future in futures.items()}
+            except BaseException:
+                cancelled.set()
+                for future in futures.values():
+                    try:
+                        future.result()
+                    except Exception:
+                        pass
+                raise
+
+        try:
+            if cancelled.is_set():
+                raise JogError('cancelled', '目标在启动前已取消')
+            model, begin = self.gateway.open_dual({'left': command.left, 'right': command.right}, cancelled)
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix='cartesian-plan') as pool:
+                stage = 'planning_left_right'
+                planned = wait_dual_plan(pool, model, begin)
+                source = SynchronizedDualSource(planned['left'], planned['right'])
+                if cancelled.is_set():
+                    raise JogError('cancelled', '双臂规划已取消，未发布轨迹')
+                current = sample()
+                stream = CurrentStream(source, begin['parameters'], current['rolling']['ros_time_ns'] + 120_000_000)
+                deadline = time.monotonic() + source.end_ns / 1e9 + 10
+                while True:
+                    stage = 'decelerating' if cancelled.is_set() else 'moving'
+                    snapshot = sample()['rolling']
+                    stream.acknowledge(snapshot)
+                    if stream.finished:
+                        break
+                    if time.monotonic() > deadline:
+                        raise JogError('motion_timeout', 'Rolling 未在双臂目标时间内结束')
+                    finishing = cancelled.is_set()
+                    window = wait_plan(pool, stream.propose, snapshot['ros_time_ns'], np.zeros(6), finishing=finishing)
+                    if window is not None:
+                        if cancelled.is_set() and not finishing:
+                            stream.proposed = None
+                            continue
+                        now = sample()['rolling']['ros_time_ns']
+                        start = window['replace_from']['sec'] * 10**9 + window['replace_from']['nanosec']
+                        if start - now <= begin['parameters']['replace_lead_ms'] * 10**6:
+                            raise JogError('rolling_late', '双臂求解完成后未来接缝提前量不足，未发布')
+                        stream.sent(self.gateway.publish(window))
+                    time.sleep(1 / 30)
+            stage = 'settling'
+            outcome.error_code = 'cancelled' if cancelled.is_set() else ''
+            outcome.message = '已取消，等待双臂停车确认' if cancelled.is_set() else '双臂轨迹结束，等待实测停稳'
+        except Exception as exc:
+            outcome.error_code = getattr(exc, 'code', type(exc).__name__)
+            outcome.message = str(exc)
+        finally:
+            try:
+                self.gateway.stop()
+                deadline = time.monotonic() + self.limits.stop_timeout_s
+                while True:
+                    if self.gateway.stopped():
+                        outcome.stopped = True
+                        break
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(.02)
+                if outcome.stopped:
+                    if last is not None:
+                        last = self.gateway.sample(check=False)
+                        arms = last['actual_by_arm']
+                        for side, target in (('left', command.left), ('right', command.right)):
+                            actual = arms[side]
+                            setattr(outcome, f'{side}_actual_xyz', tuple(actual['xyz']))
+                            position_error = float(np.linalg.norm(np.array(actual['xyz']) - target.xyz))
+                            rotation = Rotation.from_euler('xyz', actual['rpy'], degrees=True)
+                            desired = Rotation.from_euler('xyz', target.rpy, degrees=True)
+                            setattr(outcome, f'{side}_position_error_m', position_error)
+                            setattr(outcome, f'{side}_orientation_error_deg',
+                                    math.degrees((rotation.inv() * desired).magnitude()))
+                    if not outcome.error_code:
+                        errors = (outcome.left_position_error_m, outcome.right_position_error_m,
+                                  outcome.left_orientation_error_deg, outcome.right_orientation_error_deg)
+                        if (max(errors[0:2]) <= self.limits.position_tolerance_m
+                                and max(errors[2:]) <= self.limits.orientation_tolerance_deg):
+                            outcome.success, outcome.message = True, '双臂目标完成，实测位姿及停稳检查通过'
+                        else:
+                            outcome.error_code, outcome.message = 'target_not_reached', '双臂轨迹结束，实测 TCP 尚未达到配置容差'
+                    self.gateway.release()
+                else:
+                    self.blocked = True
+                    outcome.error_code, outcome.message = 'stop_unconfirmed', outcome.message + '；停车未确认，节点已禁止新目标'
+            except Exception as exc:
+                self.blocked = True
+                outcome.error_code, outcome.message = 'stop_unconfirmed', f'{outcome.message}；停车检查失败：{exc}'
+        return outcome
+
+    @staticmethod
+    def _plan_arm(model, begin, side, command, cancelled):
+        source = RealDistanceSource(model, begin['positions'], side,
+            held_positions=begin['hold_reference']['positions'])
+        source.prepare_pose(command.pose(), cancelled)
+        return source

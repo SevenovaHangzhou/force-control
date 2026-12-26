@@ -12,7 +12,7 @@ from rclpy.action import ActionServer, CancelResponse, GoalResponse
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
-from robot_cartesian_interfaces.action import MoveCartesian
+from robot_cartesian_interfaces.action import MoveCartesian, MoveDualCartesian
 from robot_cartesian_interfaces.srv import ComputeCartesianReach
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
@@ -24,7 +24,7 @@ from robot_cartesian_motion.arm.rolling_output import RollingOutput
 from robot_cartesian_motion.arm.ros_bridge import RosBridge
 from robot_cartesian_motion.cartesian.runtime import load_settings
 from .gateway import Gateway
-from .motion import Command, Limits, MotionRunner
+from .motion import Command, DualCommand, DualMotionRunner, Limits, MotionRunner
 
 
 class CartesianMotionNode(Node):
@@ -40,6 +40,7 @@ class CartesianMotionNode(Node):
         self.bridge = None
         self.console = None
         self.gateway = None
+        self.dual_runner = None
         if runner is None:
             settings_path = self.declare_parameter('jog_config', '').value
             joint_topic = self.declare_parameter('joint_state_topic', '/joint_states').value
@@ -56,10 +57,14 @@ class CartesianMotionNode(Node):
                 lambda: self.count_publishers('/rt/arms/rolling/target_batch'))
             runner = MotionRunner(gateway, self.limits)
             self.gateway = gateway
+            self.dual_runner = DualMotionRunner(gateway, self.limits)
         self.runner = runner
         self._status = self.create_publisher(String, '~/status', 10)
         self._action = ActionServer(self, MoveCartesian, '~/move', self._execute,
             goal_callback=self._goal, cancel_callback=self._cancel_goal,
+            callback_group=self._group)
+        self._dual_action = ActionServer(self, MoveDualCartesian, '~/move_dual', self._execute_dual,
+            goal_callback=self._dual_goal, cancel_callback=self._cancel_goal,
             callback_group=self._group)
         self._stop = self.create_service(Trigger, '~/stop', self._stop_request,
             callback_group=self._group)
@@ -80,7 +85,22 @@ class CartesianMotionNode(Node):
             self.get_logger().warning(str(exc))
             return GoalResponse.REJECT
         with self._lock:
-            if self._busy or self.runner.blocked:
+            if self._busy or self.runner.blocked or (self.dual_runner and self.dual_runner.blocked):
+                return GoalResponse.REJECT
+            self._busy = True
+            self._cancel = threading.Event()
+        return GoalResponse.ACCEPT
+
+    def _dual_goal(self, request):
+        if self.dual_runner is None:
+            return GoalResponse.REJECT
+        try:
+            DualCommand.parse(request, self.limits)
+        except Exception as exc:
+            self.get_logger().warning(str(exc))
+            return GoalResponse.REJECT
+        with self._lock:
+            if self._busy or self.runner.blocked or self.dual_runner.blocked:
                 return GoalResponse.REJECT
             self._busy = True
             self._cancel = threading.Event()
@@ -99,7 +119,7 @@ class CartesianMotionNode(Node):
         return response
 
     def _reach_request(self, request, response):
-        if self._busy or self.runner.blocked:
+        if self._busy or self.runner.blocked or (self.dual_runner and self.dual_runner.blocked):
             response.success = False
             response.message = '运动或停车确认处理中，保持上一次 TCP 限幅'
             response.payload_json = '{}'
@@ -114,6 +134,26 @@ class CartesianMotionNode(Node):
             response.message = str(exc)
             response.payload_json = '{}'
         return response
+
+    def _execute_dual(self, handle):
+        try:
+            command = DualCommand.parse(handle.request, self.limits)
+            outcome = self.dual_runner.execute(command, self._cancel,
+                lambda state: handle.publish_feedback(MoveDualCartesian.Feedback(**state)))
+            raw = vars(outcome).copy()
+            values = {key: None if isinstance(value, float) and not math.isfinite(value) else value
+                      for key, value in raw.items()}
+            result = MoveDualCartesian.Result(**values)
+            if outcome.success:
+                handle.succeed()
+            elif handle.is_cancel_requested and outcome.stopped:
+                handle.canceled()
+            else:
+                handle.abort()
+            return result
+        finally:
+            with self._lock:
+                self._busy = False
 
     def _execute(self, handle):
         def feedback(state):
@@ -141,6 +181,7 @@ class CartesianMotionNode(Node):
         if self._authority_timer:
             self.destroy_timer(self._authority_timer)
         self._action.destroy()
+        self._dual_action.destroy()
         if self.bridge:
             self.bridge.destroy_node()
 

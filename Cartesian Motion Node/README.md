@@ -28,6 +28,11 @@ Action /cartesian_motion/move 类型 robot_cartesian_interfaces/action/MoveCarte
 - v 默认 0.01 m/s
 - angular_velocity 默认 3 deg/s
 
+双臂同步 Action /cartesian_motion/move_dual 类型 robot_cartesian_interfaces/action/MoveDualCartesian。
+它同时接收 left_xyz、left_rpy、left_v、left_angular_velocity 和对应的右臂字段。两个 Mink
+规划任务在独立线程中从同一关节反馈快照开始，规划完成后合并为一个完整 15 轴时间基。合并窗口
+会执行双臂互碰和各自自碰撞复核，任一侧失败则整组目标不发布。
+
 停车接口是 /cartesian_motion/stop，类型 std_srvs/srv/Trigger。最近一次结果发布在
 /cartesian_motion/status。Action 一次只接受一个目标，不排队，不抢占。
 

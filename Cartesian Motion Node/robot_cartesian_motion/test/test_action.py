@@ -12,8 +12,8 @@ def test_action_defaults_busy_cancel_feedback_and_invalid_goal():
     import rclpy
     from rclpy.action import ActionClient
     from rclpy.executors import MultiThreadedExecutor
-    from robot_cartesian_interfaces.action import MoveCartesian
-    from robot_cartesian_motion.motion import Outcome
+    from robot_cartesian_interfaces.action import MoveCartesian, MoveDualCartesian
+    from robot_cartesian_motion.motion import DualOutcome, Outcome
     from robot_cartesian_motion.node import CartesianMotionNode
 
     class Runner:
@@ -77,6 +77,28 @@ def test_action_defaults_busy_cancel_feedback_and_invalid_goal():
         assert handle.accepted
         wrapped = result(handle.get_result_async())
         assert wrapped.status == 4 and wrapped.result.success and wrapped.result.stopped
+
+        class DualRunner:
+            blocked = False
+            def execute(self, command, cancelled, feedback):
+                feedback({'stage': 'planning_left_right', 'message': 'fake dual preflight',
+                          'left_actual_xyz': [.1, .2, .3], 'right_actual_xyz': [.4, .5, .6],
+                          'progress': 0., 'sequence': 0})
+                return DualOutcome(success=True, message='fake dual target reached', stopped=True,
+                    left_actual_xyz=(.1, .2, .3), right_actual_xyz=(.4, .5, .6),
+                    left_position_error_m=0., right_position_error_m=0.,
+                    left_orientation_error_deg=0., right_orientation_error_deg=0.)
+        server.dual_runner = DualRunner()
+        dual_action = ActionClient(client_node, MoveDualCartesian, '/cartesian_motion/move_dual')
+        assert dual_action.wait_for_server(timeout_sec=5)
+        dual_goal = MoveDualCartesian.Goal(frame_id='base',
+            left_xyz=[.1, .2, .3], left_rpy=[0., 0., 0.],
+            right_xyz=[.4, .5, .6], right_rpy=[0., 0., 0.])
+        dual_handle = result(dual_action.send_goal_async(dual_goal))
+        assert dual_handle.accepted
+        dual_result = result(dual_handle.get_result_async())
+        assert dual_result.status == 4 and dual_result.result.success
+        dual_action.destroy()
     finally:
         server._cancel.set()
         executor.shutdown()

@@ -14,7 +14,7 @@ from robot_cartesian_motion.cartesian.errors import JogError
 from robot_cartesian_motion.cartesian.real_collision import CollisionPolicy
 from robot_cartesian_motion.cartesian.real_model import ArtifactMink
 from robot_cartesian_motion.gateway import Gateway
-from robot_cartesian_motion.motion import Command, Limits, MotionRunner
+from robot_cartesian_motion.motion import Command, DualCommand, Limits, MotionRunner
 
 
 def request(**kwargs):
@@ -37,6 +37,17 @@ def test_units_and_defaults_are_explicit_and_speed_values_are_not_ui_gears():
 def test_invalid_targets_never_reach_a_transport(values):
     with pytest.raises(JogError):
         Command.parse(request(**values), Limits())
+
+
+def test_dual_command_parses_two_targets_with_independent_speed_limits():
+    request = NS(frame_id='mount', left_xyz=[.84, -.07, .01], left_rpy=[0., 0., 0.],
+                 left_v=.02, left_angular_velocity=2., right_xyz=[.84, .07, .02],
+                 right_rpy=[1., 2., 3.], right_v=.03, right_angular_velocity=4.)
+    command = DualCommand.parse(request, Limits())
+    assert command.left.arm == 'left' and command.right.arm == 'right'
+    assert command.left.v == .02 and command.right.v == .03
+    assert command.left.xyz == (.84, -.07, .01)
+    assert command.right.rpy == (1., 2., 3.)
 
 
 def test_invalid_defaults_are_not_silently_clamped():

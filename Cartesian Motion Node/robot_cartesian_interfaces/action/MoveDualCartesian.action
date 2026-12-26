@@ -1,0 +1,28 @@
+# One synchronized absolute target for each arm. Both arms are planned from the same feedback snapshot.
+string frame_id
+float64[3] left_xyz
+float64[3] left_rpy
+float64 left_v
+float64 left_angular_velocity
+float64[3] right_xyz
+float64[3] right_rpy
+float64 right_v
+float64 right_angular_velocity
+---
+bool success
+string error_code
+string message
+bool stopped
+float64[3] left_actual_xyz
+float64[3] right_actual_xyz
+float64 left_position_error_m
+float64 right_position_error_m
+float64 left_orientation_error_deg
+float64 right_orientation_error_deg
+---
+string stage
+string message
+float64[3] left_actual_xyz
+float64[3] right_actual_xyz
+float64 progress
+uint64 sequence
