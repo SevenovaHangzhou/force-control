@@ -102,4 +102,6 @@ RPZ 适配器新增显式 `admission.static_rpz_closed_loop`。开启后，已�
 - `source_valid`, current net data, session zero, A10 model/calibration identity,
   freshness, READY state, and unique publisher checks remain hard gates.
 - The diagnostic flags remain unchanged and are not promoted by this rule.
+- RPZ discovery preflight now applies the same static admission rule and no
+  longer rejects a live source solely because coverage is false.
 

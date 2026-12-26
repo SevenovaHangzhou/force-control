@@ -24,6 +24,9 @@ def discover(side, alignment):
         base = ROOT + '/' + side
         node.create_subscription(DiagnosticArray, DIAG, collect('diag'), 4)
         node.create_subscription(WrenchStamped, base+'/external_wrench', collect('force'), qos_profile_sensor_data)
+        # This is the RPZ-specific preflight.  Static physical RPZ admission
+        # keeps source validity hard, while coverage is an advisory diagnostic.
+        flag_names = ('source_valid',)
         for name in ('source_valid','coverage_supported'):
             node.create_subscription(Bool, base+'/'+name, collect(name), 1)
         deadline = time.monotonic()+5
@@ -41,10 +44,10 @@ def discover(side, alignment):
                 elif count:
                     raise SystemExit('Alignment already exists')
                 now = node.get_clock().now().nanoseconds
-                qualify(side,seen['diag'][0],now)
+                qualify(side,seen['diag'][0],now,static_rpz_closed_loop=True)
                 check_wrench(side,seen['force'][0],now)
                 if all(seen[n][0].data and time.monotonic()-seen[n][1] < .35
-                       for n in ('source_valid','coverage_supported')):
+                       for n in flag_names):
                     print('reuse')
                     return
                 error = 'R6_FLAGS_INVALID'
