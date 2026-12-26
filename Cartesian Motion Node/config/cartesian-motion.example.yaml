@@ -10,3 +10,5 @@ cartesian_motion:
     position_tolerance_m: 0.001
     orientation_tolerance_deg: 0.5
     stop_timeout_s: 5.0
+    # 两个 Mink 规划线程统一绑定到 CPU 27，部署机需确保该 CPU 可用。
+    planning_cpu: 27

@@ -31,6 +31,7 @@ class CartesianMotionNode(Node):
     def __init__(self, *, runner=None, **kwargs):
         super().__init__('cartesian_motion', **kwargs)
         defaults = vars(Limits())
+        defaults['planning_cpu'] = 27
         values = {key: self.declare_parameter(key, value).value for key, value in defaults.items()}
         self.limits = Limits(**values)
         self._busy = False

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import math
+import os
 import time
 
 import numpy as np
@@ -10,6 +11,7 @@ from scipy.spatial.transform import Rotation
 from robot_cartesian_motion.cartesian.current_stream import CurrentStream
 from robot_cartesian_motion.cartesian.errors import JogError
 from robot_cartesian_motion.cartesian.real_distance import RealDistanceSource
+from robot_cartesian_motion.cartesian.dual_source import SynchronizedDualSource
 
 
 @dataclass(frozen=True)
@@ -21,9 +23,14 @@ class Limits:
     position_tolerance_m: float = .001
     orientation_tolerance_deg: float = .5
     stop_timeout_s: float = 5.
+    planning_cpu: int = 0  # 0 means no affinity override in offline tests. The node defaults this to 27.
 
     def __post_init__(self):
-        for value in vars(self).values():
+        for name, value in vars(self).items():
+            if name == 'planning_cpu':
+                if type(value) is not int or value < 0:
+                    raise ValueError('planning_cpu must be a non-negative CPU index')
+                continue
             if type(value) not in (float, int) or not math.isfinite(value) or value <= 0:
                 raise ValueError('Motion limits must be finite and positive')
         if self.default_v > self.max_v or self.default_angular_velocity > self.max_angular_velocity:
@@ -79,9 +86,27 @@ class Outcome:
     orientation_error_deg: float = math.nan
 
 
+def validate_planning_cpu(cpu):
+    if cpu <= 0:
+        return
+    try:
+        available = os.sched_getaffinity(0)
+    except AttributeError as exc:
+        raise ValueError('当前系统不支持规划线程 CPU 绑定') from exc
+    if cpu not in available:
+        raise ValueError(f'规划 CPU {cpu} 不在当前进程可用集合 {sorted(available)} 中')
+
+
+def bind_planning_thread(cpu):
+    if cpu <= 0:
+        return
+    os.sched_setaffinity(0, {cpu})
+
+
 class MotionRunner:
     def __init__(self, gateway, limits):
         self.gateway, self.limits = gateway, limits
+        validate_planning_cpu(limits.planning_cpu)
         self.blocked = False
 
     def execute(self, command, cancelled, feedback=lambda _: None):
@@ -126,7 +151,8 @@ class MotionRunner:
             if cancelled.is_set():
                 raise JogError('cancelled', '目标在启动前已取消')
             model, begin = self.gateway.open(command, cancelled)
-            with ThreadPoolExecutor(max_workers=1, thread_name_prefix='cartesian-plan') as pool:
+            with ThreadPoolExecutor(max_workers=1, thread_name_prefix='cartesian-plan',
+                                    initializer=bind_planning_thread, initargs=(self.limits.planning_cpu,)) as pool:
                 stage = 'planning'
                 source = wait_plan(pool, RealDistanceSource, model, begin['positions'], command.arm,
                                    held_positions=begin['hold_reference']['positions'])
@@ -237,6 +263,7 @@ class DualMotionRunner:
 
     def __init__(self, gateway, limits):
         self.gateway, self.limits = gateway, limits
+        validate_planning_cpu(limits.planning_cpu)
         self.blocked = False
 
     def execute(self, command, cancelled, feedback=lambda _: None):
@@ -306,7 +333,8 @@ class DualMotionRunner:
             if cancelled.is_set():
                 raise JogError('cancelled', '目标在启动前已取消')
             model, begin = self.gateway.open_dual({'left': command.left, 'right': command.right}, cancelled)
-            with ThreadPoolExecutor(max_workers=2, thread_name_prefix='cartesian-plan') as pool:
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix='cartesian-plan',
+                                    initializer=bind_planning_thread, initargs=(self.limits.planning_cpu,)) as pool:
                 stage = 'planning_left_right'
                 planned = wait_dual_plan(pool, model, begin)
                 source = SynchronizedDualSource(planned['left'], planned['right'])
