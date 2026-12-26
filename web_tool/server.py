@@ -4,7 +4,8 @@ Only this process speaks to the browser. ROS 2 Action traffic stays behind the g
 The gateway has one lease for the Cartesian resource and never changes controller mode.
 """
 from __future__ import annotations
-import argparse, asyncio, hashlib, json, secrets, threading, time
+import argparse, asyncio, hashlib, json, re, secrets, threading, time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from aiohttp import WSMsgType, web
@@ -13,6 +14,7 @@ from rclpy.action import ActionClient
 from rclpy.executors import MultiThreadedExecutor
 from rcl_interfaces.srv import GetParameters
 from robot_cartesian_interfaces.action import MoveCartesian
+from robot_cartesian_interfaces.srv import ComputeCartesianReach
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from sensor_msgs.msg import JointState
@@ -31,9 +33,11 @@ class RosProxy:
         self.node = rclpy.create_node('cartesian_web_gateway')
         self.action = ActionClient(self.node, MoveCartesian, '/cartesian_motion/move')
         self.stop_client = self.node.create_client(Trigger, '/cartesian_motion/stop')
+        self.reach_client = self.node.create_client(ComputeCartesianReach, '/cartesian_motion/reach')
         self.parameters = self.node.create_client(GetParameters, '/controller_manager/get_parameters')
         self.last = {}
         self.model = None
+        self.model_tips = {}
         self.busy = False
         self.goal_handle = None
         self.node.create_subscription(String, '/cartesian_motion/status', self._status, 10)
@@ -63,8 +67,42 @@ class RosProxy:
             xml = values[0].string_value if values else ''
             if xml:
                 self.model = load_arm_model(xml, AXES, mesh_prefix='/mesh/')
+                self.model_tips = self._tip_names(xml)
         except Exception as exc:
             self.node.get_logger().warning('robot_description unavailable: %s', exc)
+
+    @staticmethod
+    def _tip_names(xml):
+        """Choose explicit TCP/tool links for the two visual trails.
+
+        The running Robot Model is the source of truth. The name heuristic only
+        bridges older descriptions that do not expose a separate TCP parameter.
+        """
+        try:
+            names = [link.get('name', '') for link in ET.fromstring(xml).findall('link')]
+        except ET.ParseError:
+            return {}
+
+        def side_match(name, side):
+            lower = name.lower()
+            words = set(re.split(r'[^a-z0-9]+', lower))
+            if side in lower:
+                return True
+            return side == 'left' and bool(words & {'l', 'left'}) or side == 'right' and bool(words & {'r', 'right'})
+
+        def choose(side):
+            candidates = [name for name in names if side_match(name, side)]
+            ranked = []
+            for index, name in enumerate(candidates):
+                lower = name.lower()
+                score = sum(weight for token, weight in (
+                    ('tcp', 100), ('tool', 90), ('end_effector', 85), ('ee', 80),
+                    ('tip', 70), ('wrist', 40), ('link7', 30), ('link_7', 30))
+                    if token in lower)
+                ranked.append((score, index, name))
+            return max(ranked)[2] if ranked and max(ranked)[0] > 0 else None
+
+        return {side: tip for side in ('left', 'right') if (tip := choose(side))}
 
     async def _ros_future(self, future):
         result = self.loop.create_future()
@@ -106,6 +144,19 @@ class RosProxy:
             'actual_xyz': list(value.actual_xyz), 'actual_rpy': list(value.actual_rpy),
             'progress': value.progress, 'sequence': value.sequence})
 
+    async def reach(self, arm):
+        if not self.reach_client.wait_for_service(timeout_sec=2.0):
+            raise RuntimeError('TCP XYZ 限幅接口不可用')
+        request = ComputeCartesianReach.Request()
+        request.arm = arm
+        response = await self._ros_future(self.reach_client.call_async(request))
+        if not response.success:
+            raise RuntimeError(response.message)
+        try:
+            return json.loads(response.payload_json)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError('TCP XYZ 限幅响应格式无效') from exc
+
     async def stop(self):
         if self.goal_handle is not None:
             await self._ros_future(self.goal_handle.cancel_goal_async())
@@ -122,7 +173,8 @@ class RosProxy:
             'joint_names': [item.name for item in self.model.joints] if self.model else [],
             'model_q_rad': q, 'q_rad': q, 'selected_arm': selected,
             'frame': value.get('frame', self.model.root_link if self.model else 'base_link'),
-            'tip': value.get('tip', selected + '_tcp'),
+            'tip': value.get('tip', self.model_tips.get(selected, selected + '_tcp')),
+            'tip_names': dict(self.model_tips),
             'tcp_mm': [v * 1000 for v in value.get('actual_xyz', [0, 0, 0])],
             'tcp_xyz_m': value.get('actual_xyz', [0, 0, 0]),
             'feedback_fresh': bool(value.get('actual_xyz')), 'busy': self.busy,
@@ -134,9 +186,11 @@ class RosProxy:
     def model_info(self):
         if self.model is None:
             raise web.HTTPServiceUnavailable(text='等待 ROS 控制节点提供 robot_description')
+        tip = self.model_tips.get('left') or self.model_tips.get('right')
         return {'urdf': self.model.browser_urdf, 'model_hash': self.model.source_sha256,
                 'frame': self.model.root_link,
-                'tip': self.model.arm_links[-1] if self.model.arm_links else self.model.root_link,
+                'tip': tip or (self.model.arm_links[-1] if self.model.arm_links else self.model.root_link),
+                'tips': dict(self.model_tips),
                 'tcp_xyz_m': [0, 0, 0]}
 
 
@@ -172,6 +226,7 @@ class Gateway:
         self.auth = Authority()
         self.selected = 'left'
         self.sockets = set()
+        self.reaches = {}
         self.yomk = bind(app, '/Cartesian', command=self._observe_command,
                          snapshot=lambda connection: self.snapshot(connection))
 
@@ -184,6 +239,7 @@ class Gateway:
         lease = 'you' if client and client == self.auth.owner else ('other' if self.auth.owner else 'none')
         value.update({'lease': lease, 'epoch': self.auth.epoch if lease == 'you' else '',
             'armed': lease == 'you', 'can_arm': bool(value['model_hash']) and lease == 'you' and not self.proxy.busy,
+            'tcp_limits': self.reaches.get(self.selected),
             'control_authority': {'resource': 'cartesian_motion', 'phase': 'moving' if self.proxy.busy else 'idle',
                                   'lease': lease, 'owner_entry': 'cartesian' if self.auth.owner else None}})
         return value
@@ -258,6 +314,20 @@ class Gateway:
             return {'accepted': True}
         raise ValueError('独立网页只接收绝对 TCP 目标，请使用 XYZ / RPY 绝对坐标')
 
+    async def reach(self, request):
+        body = await request.json()
+        arm = body.get('arm')
+        if arm not in ('left', 'right'):
+            raise web.HTTPBadRequest(text='机械臂选择无效')
+        if self.proxy.busy:
+            return web.json_response({'success': False, 'message': '运动中保持上一次 TCP 限幅'}, status=409)
+        try:
+            value = await self.proxy.reach(arm)
+        except Exception as exc:
+            return web.json_response({'success': False, 'message': str(exc)}, status=409)
+        self.reaches[arm] = value
+        return web.json_response(value)
+
     async def _run(self, body):
         try:
             result = await self.proxy.move(body)
@@ -284,6 +354,7 @@ async def create_app(proxy):
             return web.json_response({'ready': False, 'message': exc.text}, status=200)
     app.router.add_get('/api/jog/model', model)
     app.router.add_get('/api/state', lambda request: web.json_response(gateway.snapshot(request.query.get('client', ''))))
+    app.router.add_post('/api/jog/reach', gateway.reach)
     app.router.add_get('/api/graph/snapshot', lambda _: web.json_response({
         'schema': 'yomk-graph/v1', 'project': '18130 Cartesian Motion',
         'services': [{'id': '/Cartesian', 'name': '/Cartesian', 'module': 'Web Gateway',

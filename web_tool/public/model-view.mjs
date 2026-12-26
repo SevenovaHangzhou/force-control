@@ -4,6 +4,9 @@ import URDFLoader from './vendor/URDFLoader.js';
 import {parseRobot} from './mesh_loading.mjs';
 import {TcpOverlay} from './tcp-overlay.mjs';
 
+const TRAIL_LIMIT = 4000;
+const SIDE_COLORS = {left: 0x70ffc4, right: 0x73b9ff};
+
 export class ModelView {
   constructor(container, status) {
     this.status = status;
@@ -29,15 +32,31 @@ export class ModelView {
     grid.rotation.x = Math.PI / 2; this.scene.add(grid);
     this.scene.add(new THREE.AxesHelper(.2));
     this.robot = null; this.frame = null; this.lastState = null;
-    this.points = []; this.count = 0;
+    this.tipNames = {};
     this.trails = new Map(); this.currentIdentity = null; this.activeLinks = new Set();
-    this.lineGeometry = new THREE.BufferGeometry();
-    this.traceBuffer = new Float32Array(4000 * 3);
-    this.lineGeometry.setAttribute('position', new THREE.BufferAttribute(this.traceBuffer, 3));
-    this.lineGeometry.setDrawRange(0, 0);
-    this.trace = new THREE.Line(this.lineGeometry,
-      new THREE.LineBasicMaterial({color: 0x62d9ff, depthTest: false, transparent: true, opacity: .95}));
-    this.trace.frustumCulled = false; this.trace.renderOrder = 10;
+    this.sidePoints = new Map(); this.sideTraces = new Map();
+    for (const side of ['left', 'right']) {
+      const geometry = new THREE.BufferGeometry();
+      const buffer = new Float32Array(TRAIL_LIMIT * 3);
+      geometry.setAttribute('position', new THREE.BufferAttribute(buffer, 3));
+      geometry.setDrawRange(0, 0);
+      const color = SIDE_COLORS[side];
+      const glow = new THREE.Line(geometry, new THREE.LineBasicMaterial({
+        color, depthTest: false, transparent: true, opacity: .26
+      }));
+      const bright = new THREE.Line(geometry, new THREE.LineBasicMaterial({
+        color, depthTest: false, transparent: true, opacity: 1
+      }));
+      glow.frustumCulled = false; glow.renderOrder = 9;
+      bright.frustumCulled = false; bright.renderOrder = 10;
+      const group = new THREE.Group();
+      group.name = `tcp-trail-${side}`;
+      group.add(glow, bright);
+      group.userData.buffer = buffer;
+      group.userData.geometry = geometry;
+      this.sideTraces.set(side, group);
+      this.sidePoints.set(side, []);
+    }
     this.marker = new THREE.Mesh(new THREE.SphereGeometry(.0008, 16, 12),
       new THREE.MeshBasicMaterial({color: 0x78ffc2, depthTest: false}));
     this.marker.renderOrder = 11;
@@ -58,9 +77,15 @@ export class ModelView {
     });
   }
 
+  attachVisuals() {
+    this.frame.add(this.marker, this.axes);
+    for (const group of this.sideTraces.values()) this.frame.add(group);
+  }
+
   async load(info) {
     this.loaded = false;
     this.modelHash = info.model_hash;
+    this.tipNames = info.tips || {left: info.tip, right: info.tip};
     this.tipName = info.tip;
     this.tcpOffset = new THREE.Vector3(...(info.tcp_xyz_m || [0, 0, 0]));
     const manager = new THREE.LoadingManager();
@@ -75,7 +100,7 @@ export class ModelView {
     this.frame = this.robot.links[info.frame];
     if (!this.frame) throw new Error('模型中缺少点动参考系，无法对齐轨迹');
     this.scene.add(this.robot);
-    this.frame.add(this.trace, this.marker, this.axes);
+    this.attachVisuals();
     if (this.lastState) this.update(this.lastState);
     this.fit();
     this.robot.traverse(child => {
@@ -87,7 +112,7 @@ export class ModelView {
     this.fit();
     if (this.failedMeshes.size) throw new Error('部分模型 mesh 未能加载');
     this.loaded = true;
-    this.status('完整机器人已加载 · 浅绿高亮当前臂 · 轨迹绑定 TCP');
+    this.status('完整机器人已加载 · 左右 TCP 亮光轨迹 · 限幅在停止后刷新');
   }
 
   fit(selectedOnly = false) {
@@ -117,13 +142,34 @@ export class ModelView {
   }
 
   clear() {
-    this.points = []; this.count = 0; this.lineGeometry.setDrawRange(0, 0);
-    if (this.currentIdentity) this.trails.set(this.currentIdentity, this.points);
+    for (const side of ['left', 'right']) {
+      const points = this.sidePoints.get(side) || [];
+      points.length = 0;
+      const group = this.sideTraces.get(side);
+      group?.userData.geometry.setDrawRange(0, 0);
+    }
     if (this.lastState) this.update(this.lastState);
   }
 
   setReach(preview) { this.reachOverlay.setReach(preview); }
   invalidate() { this.reachOverlay.setReach(null); }
+
+  updateTrail(side, position) {
+    const group = this.sideTraces.get(side);
+    if (!group || !position) return;
+    const points = this.sidePoints.get(side) || [];
+    if (!points.length || position.distanceToSquared(points.at(-1)) > 1e-14) {
+      points.push(position.clone());
+      if (points.length > TRAIL_LIMIT) points.shift();
+    }
+    this.sidePoints.set(side, points);
+    const buffer = group.userData.buffer;
+    points.forEach((point, i) => point.toArray(buffer, i * 3));
+    const geometry = group.userData.geometry;
+    geometry.attributes.position.needsUpdate = true;
+    geometry.setDrawRange(0, points.length);
+    return points.length;
+  }
 
   update(state) {
     this.needsDraw = true;
@@ -132,43 +178,55 @@ export class ModelView {
     if (this.modelHash && state.model_hash !== this.modelHash) { this.status('显示模型与状态身份不一致'); return; }
     const changed = this.currentIdentity !== state.model_identity;
     if (changed) {
-      const frame = this.robot.links[state.frame], tip = this.robot.links[state.tip];
-      if (!frame || !tip) { this.status('所选臂的参考系或 TCP 缺失'); return; }
-      this.frame = frame; this.tipName = state.tip;
+      const frame = this.robot.links[state.frame], selectedTip = this.robot.links[state.tip];
+      if (!frame || !selectedTip) { this.status('所选臂的参考系或 TCP 缺失'); return; }
+      this.frame = frame;
+      this.tipNames = state.tip_names || this.tipNames;
+      this.tipName = state.tip;
       this.tcpOffset = new THREE.Vector3(...(state.tcp_xyz_m || [0, 0, 0]));
-      this.frame.add(this.trace, this.marker, this.axes);
+      this.attachVisuals();
       this.currentIdentity = state.model_identity;
-      this.points = this.trails.get(this.currentIdentity) || [];
-      this.trails.set(this.currentIdentity, this.points);
+      for (const side of ['left', 'right']) {
+        const points = this.trails.get(`${this.currentIdentity}:${side}`) || [];
+        this.trails.set(`${this.currentIdentity}:${side}`, points);
+        this.sidePoints.set(side, points);
+        this.sideTraces.get(side)?.userData.geometry.setDrawRange(0, points.length);
+      }
     }
     this.activeLinks.clear();
-    this.robot.joints[state.joint_names[0]]?.traverse(child => { if (child.isMesh) this.activeLinks.add(child); });
+    const firstJoint = (state.joint_names || [])[0];
+    if (firstJoint) this.robot.joints[firstJoint]?.traverse(child => { if (child.isMesh) this.activeLinks.add(child); });
     this.robot.traverse(child => {
       if (child.isMesh && child !== this.marker) child.material.color.setHex(this.activeLinks.has(child) ? 0x99d9c1 : 0xb9c8c8);
     });
-    const jointNames = state.model_joint_names || state.joint_names, q = state.model_q_rad || state.q_rad;
-    jointNames.forEach((name, i) => this.robot.joints[name]?.setJointValue(q[i]));
+    const jointNames = state.model_joint_names || state.joint_names || [];
+    const q = state.model_q_rad || state.q_rad || [];
+    jointNames.forEach((name, i) => {
+      if (Number.isFinite(q[i])) this.robot.joints[name]?.setJointValue(q[i]);
+    });
     this.robot.updateMatrixWorld(true);
     this.reachOverlay.update(this.robot, state);
-    const position = new THREE.Vector3(...state.tcp_mm.map(v => v / 1000));
-    this.marker.position.copy(position); this.axes.position.copy(position);
-    const previous = this.points.at(-1);
-    if (!previous || position.distanceToSquared(previous) > 1e-14) {
-      this.points.push(position.clone());
-      if (this.points.length > 4000) this.points.shift();
+    const selectedPosition = new THREE.Vector3(...state.tcp_mm.map(v => v / 1000));
+    const selected = state.selected_arm || 'left';
+    const positions = {[selected]: selectedPosition};
+    for (const side of ['left', 'right']) {
+      if (positions[side]) continue;
+      const tipName = (state.tip_names || this.tipNames || {})[side];
+      const tip = tipName && this.robot.links[tipName];
+      if (tip) positions[side] = this.frame.worldToLocal(tip.localToWorld(this.tcpOffset.clone()));
     }
-    this.points.forEach((p, i) => p.toArray(this.traceBuffer, i * 3));
-    this.lineGeometry.attributes.position.needsUpdate = true;
-    this.lineGeometry.setDrawRange(0, this.points.length); this.count = this.points.length;
-    this.renderer.domElement.dataset.activeArm = state.selected_arm || '';
+    let trailPoints = 0;
+    for (const side of ['left', 'right']) trailPoints = Math.max(trailPoints, this.updateTrail(side, positions[side]) || 0);
+    this.marker.position.copy(selectedPosition); this.axes.position.copy(selectedPosition);
+    this.renderer.domElement.dataset.activeArm = selected;
     this.renderer.domElement.dataset.activeTip = state.tip;
-    // Independently compare the model's transformed TCP with backend FK in the same frame.
+    this.renderer.domElement.dataset.trailPoints = String(trailPoints);
+    // Independently compare the selected model TCP with backend FK in the same frame.
     const tip = this.robot.links[this.tipName];
     if (tip) {
       const expected = this.frame.worldToLocal(tip.localToWorld(this.tcpOffset.clone()));
-      const error = expected.distanceTo(position) * 1000;
+      const error = expected.distanceTo(selectedPosition) * 1000;
       this.renderer.domElement.dataset.tcpAlignmentMm = error.toFixed(6);
-      this.renderer.domElement.dataset.trailPoints = String(this.count);
       if (error > .01) this.status(`TCP 与模型对齐误差 ${error.toFixed(3)} mm`);
     }
   }

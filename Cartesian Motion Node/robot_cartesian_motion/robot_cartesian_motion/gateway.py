@@ -61,6 +61,28 @@ class Gateway:
         return model, c.jog_output.begin(self.connection, {
             'model_sha256': c.model.source_sha256, 'joint_names': list(names)})
 
+    def reach(self, arm):
+        """Compute a read-only local TCP XYZ envelope without acquiring motion authority."""
+        c, b = self.console, self.bridge
+        self.exclusive()
+        with c._lock:
+            if c.model is None or b.rolling_parameters is None:
+                raise JogError('runtime_unavailable', '运行模型或 Rolling 参数未就绪')
+            if time.monotonic() - b.rolling_parameters_at > 2.5:
+                raise JogError('rolling_unavailable', 'Rolling 参数反馈已过期')
+            positions = dict(c.robot.positions)
+            xml, names, parameters = c.model.source_xml, c.joint_names, deepcopy(b.rolling_parameters)
+        if arm not in ('left', 'right'):
+            raise JogError('bad_arm', '目标机械臂无效')
+        held = held_scope_axes(xml, names, parameters['joints'])
+        model = ArtifactMink(xml, parameters, settings=self.settings, mesh_lookup=self.mesh_lookup,
+            held_joint_names=held, collision_policy=CollisionPolicy(**self.settings['collision']))
+        missing = [name for name in model.required_feedback_names if name not in positions]
+        if missing:
+            raise JogError('feedback_incomplete', '范围估计缺少关节反馈：' + ', '.join(missing))
+        from robot_cartesian_motion.cartesian.reach_estimate import estimate
+        return {'model_hash': c.model.source_sha256, 'arm': arm, **estimate(model, positions, arm)}
+
     def sample(self, *, check=True):
         c = self.console
         if check:

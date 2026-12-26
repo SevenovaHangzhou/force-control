@@ -2,7 +2,7 @@
 <package format="3">
   <name>robot_cartesian_interfaces</name>
   <version>0.1.0</version>
-  <description>Absolute TCP pose motion request, feedback and result.</description>
+  <description>Absolute TCP pose motion and read-only reach query interfaces.</description>
   <maintainer email="kkozia188@gmail.com">kkozia</maintainer>
   <license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend>

@@ -13,6 +13,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from robot_cartesian_interfaces.action import MoveCartesian
+from robot_cartesian_interfaces.srv import ComputeCartesianReach
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
@@ -38,6 +39,7 @@ class CartesianMotionNode(Node):
         self._group = ReentrantCallbackGroup()
         self.bridge = None
         self.console = None
+        self.gateway = None
         if runner is None:
             settings_path = self.declare_parameter('jog_config', '').value
             joint_topic = self.declare_parameter('joint_state_topic', '/joint_states').value
@@ -53,6 +55,7 @@ class CartesianMotionNode(Node):
                 lambda path: resolve_mesh(path, get_package_share_directory),
                 lambda: self.count_publishers('/rt/arms/rolling/target_batch'))
             runner = MotionRunner(gateway, self.limits)
+            self.gateway = gateway
         self.runner = runner
         self._status = self.create_publisher(String, '~/status', 10)
         self._action = ActionServer(self, MoveCartesian, '~/move', self._execute,
@@ -60,6 +63,8 @@ class CartesianMotionNode(Node):
             callback_group=self._group)
         self._stop = self.create_service(Trigger, '~/stop', self._stop_request,
             callback_group=self._group)
+        self._reach = self.create_service(ComputeCartesianReach, '~/reach', self._reach_request,
+            callback_group=self._group) if self.gateway else None
         self._authority_timer = self.create_timer(.1, self._poll_authority,
             callback_group=self._group) if self.bridge else None
         self.get_logger().info('Ready: ~/move, no startup motion or mode switch')
@@ -91,6 +96,23 @@ class CartesianMotionNode(Node):
             if self._busy:
                 self._cancel.set()
         response.message = '已请求停车' if response.success else '当前没有运动目标'
+        return response
+
+    def _reach_request(self, request, response):
+        if self._busy or self.runner.blocked:
+            response.success = False
+            response.message = '运动或停车确认处理中，保持上一次 TCP 限幅'
+            response.payload_json = '{}'
+            return response
+        try:
+            payload = self.gateway.reach(request.arm)
+            response.success = True
+            response.message = '当前姿态的局部连续估计'
+            response.payload_json = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        except Exception as exc:
+            response.success = False
+            response.message = str(exc)
+            response.payload_json = '{}'
         return response
 
     def _execute(self, handle):

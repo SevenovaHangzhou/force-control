@@ -31,6 +31,10 @@ Action /cartesian_motion/move 类型 robot_cartesian_interfaces/action/MoveCarte
 停车接口是 /cartesian_motion/stop，类型 std_srvs/srv/Trigger。最近一次结果发布在
 /cartesian_motion/status。Action 一次只接受一个目标，不排队，不抢占。
 
+只读限幅接口是 /cartesian_motion/reach，类型 robot_cartesian_interfaces/srv/ComputeCartesianReach。
+它读取当前关节反馈，计算选定 TCP 在固定姿态下沿 XYZ 正负方向的局部连续可行范围，不获取运动控制权，
+不发布 Rolling 轨迹。网页在运动期间保持上一次结果，运动停止后才重新调用该接口。
+
 ## 配置和构建
 
 先复制两个 example 配置，并将 TCP link、规划基座和碰撞参数替换为当前部署的真实配置。

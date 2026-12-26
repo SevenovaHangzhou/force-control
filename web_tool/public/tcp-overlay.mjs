@@ -1,5 +1,5 @@
 import * as THREE from './vendor/three.module.min.js';
-const reachVisible = () => false;
+const reachVisible = preview => Boolean(preview && Array.isArray(preview.rays));
 
 // One overlay works with the existing arm viewer or the standalone jog viewer.
 export class TcpOverlay {
@@ -47,7 +47,6 @@ export class TcpOverlay {
     this.points.forEach((point, i) => point.toArray(this.positions, i*3));
     this.geometry.attributes.position.needsUpdate = true; this.geometry.setDrawRange(0, this.points.length);
     this.marker.position.copy(p); this.axes.position.copy(p);
-    if (this.preview && !reachVisible(this.preview, state, performance.now())) this.setReach(null);
     this.dirty();
   }
   clear() { this.points.length = 0; this.geometry.setDrawRange(0, 0); this.dirty(); }
@@ -65,7 +64,7 @@ export class TcpOverlay {
     }
     for (const resource of resources) resource.dispose();
     this.preview = preview;
-    if (preview && reachVisible(preview, this.state, performance.now())) {
+    if (preview && reachVisible(preview)) {
       const origin = new THREE.Vector3(...preview.origin_mm.map(v => v/1000));
       for (const ray of preview.rays) {
         const color = {x: 0xff6670, y: 0x65ffa0, z: 0x63c6ff}[ray.axis[0]];
