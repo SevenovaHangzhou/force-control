@@ -34,4 +34,6 @@
 
 末端笛卡尔工具位于 [Cartesian Motion Node](Cartesian%20Motion%20Node/) 和 [web_tool](web_tool/)。ROS 2 节点负责 Mink、双臂碰撞与自碰撞约束、15 轴 Rolling 连续窗口和官方 RollingSender。网页只通过 Yomk Web Gateway 转发受控 ROS Action，不直接连接 DDS。
 
+[Rolling 发布权切换工具](cartesian-admittance/rolling_control_switch/)供现场人员在 Motion 与独立笛卡尔服务之间交接唯一发布权。实际切换会中断来源服务，请先核对现场配置并进行只读预演。
+
 当前实现保存在 [codex/cartesian-motion](https://github.com/SevenovaHangzhou/force-control/tree/codex/cartesian-motion)。它不修改 `main` 或 `master`，也不在启动时切换控制器、使能或复位。

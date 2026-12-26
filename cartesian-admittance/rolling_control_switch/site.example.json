@@ -1,0 +1,35 @@
+{
+  "schema": "rolling-service-switch-v1",
+  "hostname": "<verified-hostname>",
+  "user": "<ordinary-user>",
+  "ros_domain": "<verified-domain>",
+  "source_env": "/<verified-environment-script>",
+  "motion_root": "/<verified-motion-release>",
+  "joint_state_topic": "/joint_states",
+  "action_status_topics": [
+    "/cartesian_motion/move/_action/status",
+    "/cartesian_motion/move_dual/_action/status",
+    "/rt/arms/follow_joint_trajectory/_action/status",
+    "/motion/move_tcp/_action/status"
+  ],
+  "state_dir": "/<private-writable-state-directory>",
+  "targets": {
+    "motion": {
+      "unit": "<verified-motion-unit>.service",
+      "publisher": "alfa_motion_executor"
+    },
+    "cartesian": {
+      "unit": "<verified-cartesian-unit>.service",
+      "publisher": "cartesian_rolling_sender",
+      "cpu": "<verified-single-cpu>"
+    }
+  },
+  "files": {
+    "/<verified-environment-script>": "<sha256>",
+    "/<verified-motion-release>/deployment/monitor.py": "<sha256>",
+    "/<verified-motion-policy>": "<sha256>",
+    "/<verified-motion-unit-file>": "<sha256>",
+    "/<verified-cartesian-unit-file>": "<sha256>",
+    "/<verified-cartesian-launcher>": "<sha256>"
+  }
+}

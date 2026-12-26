@@ -54,3 +54,6 @@ Rolling 参数来自运行中的 controller_manager，节点不接受旧的单�
 启动脚本只启动本节点，默认通过 `run_on_cpu.sh` 将节点进程绑定到 CPU 27。它不会修改生产基线。
 如果部署机的 CPU 编号不同，可设置 `FORCE_CONTROL_CPU` 覆盖。实机联调前需要由现场确认 Rolling
 已经激活、机械臂已经使能、急停可用并且空间清空。
+
+若 Motion 常驻占用 Rolling 发布入口，参见 [Rolling 发布权切换工具](../cartesian-admittance/rolling_control_switch/)。
+该工具独立于节点启动流程。配置时核对本版发布者 `cartesian_rolling_sender` 和双臂 Action 状态话题。
