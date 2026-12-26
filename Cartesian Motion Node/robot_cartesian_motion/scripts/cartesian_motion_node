@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+from robot_cartesian_motion.node import main
+
+main()

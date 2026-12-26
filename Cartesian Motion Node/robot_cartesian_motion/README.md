@@ -1,0 +1,46 @@
+# 独立末端笛卡尔 ROS 2 节点
+
+本包提供独立的 robot_cartesian_motion 节点和 MoveCartesian Action。它不依赖 18110，
+不启动网页，也不自动切换 JTC/Rolling、使能、复位或发送目标。
+
+## 链路
+
+    Web Gateway / ROS Action
+      -> MoveCartesian
+      -> 当前 Robot Model、实测关节、15 轴 Rolling 包络
+      -> Mink 全路径求解、双臂碰撞与自碰撞约束
+      -> 20 ms 连续 C2 窗口，受 Rolling buffer_capacity 限制
+      -> 官方 RollingSender
+      -> /rt/arms/rolling/target_batch
+
+当前 Rolling 固定为 15 轴，轴序是右臂 7 轴、左臂 7 轴、updown。升降轴每个窗口都会带
+保持位置和零速度。节点发现到 JTC 激活、Rolling 未激活、反馈过期、使能状态未知、模型或
+Rolling 参数改变、发布者数量不为 1 时会拒绝新目标。
+
+## ROS 接口
+
+Action /cartesian_motion/move 类型 robot_cartesian_interfaces/action/MoveCartesian。
+
+- arm 使用 left 或 right
+- frame_id 必须是配置中的规划基座
+- xyz 是目标 TCP 的绝对坐标，单位米
+- rpy 是目标 roll、pitch、yaw，单位度
+- v 默认 0.01 m/s
+- angular_velocity 默认 3 deg/s
+
+停车接口是 /cartesian_motion/stop，类型 std_srvs/srv/Trigger。最近一次结果发布在
+/cartesian_motion/status。Action 一次只接受一个目标，不排队，不抢占。
+
+## 配置和构建
+
+先复制两个 example 配置，并将 TCP link、规划基座和碰撞参数替换为当前部署的真实配置。
+Rolling 参数来自运行中的 controller_manager，节点不接受旧的单个 position_margin 作为
+15 轴余量来源。
+
+    source /opt/ros/humble/setup.bash
+    colcon build --merge-install --base-paths robot_interfaces robot_cartesian_interfaces robot_cartesian_motion
+    source install/setup.bash
+    bash scripts/start_cartesian_node.sh /绝对路径/cartesian-motion.yaml
+
+启动脚本只启动本节点。它不会修改生产基线。实机联调前需要由现场确认 Rolling 已经激活、
+机械臂已经使能、急停可用并且空间清空。

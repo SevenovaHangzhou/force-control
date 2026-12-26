@@ -1,0 +1,10 @@
+@use "core/mixins" as alfa;
+
+:root {
+  @include alfa.declare-custom-property("cartesian", (
+    "accent": #c8ff4d,
+    "telemetry": #60d8ff,
+    "warning": #ffa63d,
+    "danger": #ff5a79
+  ));
+}

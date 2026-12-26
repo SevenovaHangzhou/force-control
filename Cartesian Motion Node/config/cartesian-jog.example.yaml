@@ -1,0 +1,10 @@
+# 这份文件只提供格式示例。部署前必须用当前 Robot Model 的真实 link 名称替换。
+base_frame: base_link
+direction_frame: base_link
+arms:
+  left: left_tool0
+  right: right_tool0
+collision:
+  minimum_distance_m: 0.03
+  detection_distance_m: 0.12
+  gain: 0.05

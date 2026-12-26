@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>18130 末端笛卡尔控制</title><link rel="stylesheet" href="/static/base.css"><link rel="stylesheet" href="/static/alfa-tokens.css"><link rel="stylesheet" href="/static/console.css">
+</head>
+<body>
+<header class="top"><strong>18130 · 末端笛卡尔控制</strong><span id="connection">连接中</span><span id="lease-state">未持有控制权</span></header>
+<main>
+<section class="model glass"><div class="section-head"><h1>完整机器人 · TCP 轨迹</h1><div class="actions"><button id="fit" class="btn sm">查看整机</button><button id="focus" class="btn sm">聚焦 TCP</button><button id="clear" class="btn sm">清除轨迹</button></div></div><div id="model-view"></div><p id="model-status" class="muted">等待 ROS 2 节点提供完整模型</p><div class="telemetry"><span>X <b id="x">—</b> mm</span><span>Y <b id="y">—</b> mm</span><span>Z <b id="z">—</b> mm</span><span>RPY <b id="rpy-view">—</b></span></div></section>
+<section class="control glass"><div class="section-head"><div><p class="eyebrow">CONTROLLED GATEWAY</p><h2>绝对 TCP 目标</h2></div><span id="motion-state" class="pill">等待连接</span></div>
+<div class="row"><label>机械臂<select id="arm" class="field"><option value="left">左臂</option><option value="right">右臂</option></select></label><label>线速度<input id="speed" class="field" type="number" min=".0005" max=".05" step=".0005" value=".01"> m/s</label><label>角速度<input id="angular" class="field" type="number" min=".1" max="5" step=".1" value="3"> °/s</label></div>
+<div class="pose-grid"><label>X<input id="px" class="field" type="number" step=".001" value="0"></label><label>Y<input id="py" class="field" type="number" step=".001" value="0"></label><label>Z<input id="pz" class="field" type="number" step=".001" value="0"></label><label>Roll<input id="rr" class="field" type="number" step=".1" value="0"></label><label>Pitch<input id="rp" class="field" type="number" step=".1" value="0"></label><label>Yaw<input id="ry" class="field" type="number" step=".1" value="0"></label></div>
+<div class="actions"><button id="acquire" class="btn primary">获取控制权</button><button id="arm-control" class="btn go" disabled>开启控制</button><button id="send" class="btn go" disabled>发送绝对目标</button><button id="stop" class="btn stop" disabled>停止</button></div>
+<div class="relative"><h3>相对 TCP 移动</h3><p class="muted">单位为 mm，点击一次生成一个绝对目标。运动中的目标会被节点拒绝，避免叠加发布。</p><div class="pad"><button data-axis="x" data-sign="1" class="btn jog">X +</button><button data-axis="y" data-sign="1" class="btn jog">Y +</button><button data-axis="z" data-sign="1" class="btn jog">Z +</button><button data-axis="x" data-sign="-1" class="btn jog">X −</button><button data-axis="y" data-sign="-1" class="btn jog">Y −</button><button data-axis="z" data-sign="-1" class="btn jog">Z −</button></div></div>
+<pre id="message" class="message">浏览器只连接 Web Gateway，未直接连接 DDS。</pre></section>
+<section class="status glass"><div class="section-head"><h2>运行状态</h2><span id="authority">—</span></div><dl><div><dt>控制器</dt><dd>仅接受节点 Action 转发</dd></div><div><dt>结果</dt><dd id="result">—</dd></div><div><dt>模型</dt><dd id="model-state">未加载</dd></div></dl></section>
+</main>
+<script type="module" src="/static/app.js"></script>
+</body></html>

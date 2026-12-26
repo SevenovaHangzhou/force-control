@@ -29,3 +29,9 @@
 后续力控模块直接在本库建立模块目录，维护各自的 README、CHANGELOG 和接入资料，并在此首页登记。各模块发布使用独立的标签前缀。
 
 原项目的提交历史可追溯至 [RPZ 历史](https://github.com/SevenovaHangzhou/force-control/tree/archive/rpz/main) 和 [LA77 历史](https://github.com/SevenovaHangzhou/force-control/tree/archive/la77/main)。RPZ 的 [去皮与贴合稳定性分支](https://github.com/SevenovaHangzhou/force-control/tree/archive/rpz/codex/rpz-tare-seat-stability) 已单独保存。
+
+## 独立末端笛卡尔移动
+
+末端笛卡尔工具位于 [Cartesian Motion Node](Cartesian%20Motion%20Node/) 和 [web_tool](web_tool/)。ROS 2 节点负责 Mink、双臂碰撞与自碰撞约束、15 轴 Rolling 连续窗口和官方 RollingSender。网页只通过 Yomk Web Gateway 转发受控 ROS Action，不直接连接 DDS。
+
+当前实现保存在 [codex/cartesian-motion](https://github.com/SevenovaHangzhou/force-control/tree/codex/cartesian-motion)。它不修改 `main` 或 `master`，也不在启动时切换控制器、使能或复位。

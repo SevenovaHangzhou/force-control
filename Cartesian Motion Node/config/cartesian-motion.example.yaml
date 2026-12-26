@@ -1,0 +1,12 @@
+cartesian_motion:
+  ros__parameters:
+    # 由现场 Robot Model 确认。示例值不能直接用于实机。
+    jog_config: /绝对路径/robot_tools/config/cartesian-jog.yaml
+    joint_state_topic: /joint_states
+    default_v: 0.01
+    default_angular_velocity: 3.0
+    max_v: 0.05
+    max_angular_velocity: 5.0
+    position_tolerance_m: 0.001
+    orientation_tolerance_deg: 0.5
+    stop_timeout_s: 5.0

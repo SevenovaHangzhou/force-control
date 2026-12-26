@@ -1,0 +1,2 @@
+aiohttp>=3.9
+# YomkServerPy must be installed from the deployment's pinned runtime.repos revision.

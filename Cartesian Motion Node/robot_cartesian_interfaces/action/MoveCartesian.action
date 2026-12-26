@@ -1,0 +1,21 @@
+# Absolute TCP target in the explicitly configured planning frame.
+string arm
+string frame_id
+float64[3] xyz                     # metres
+float64[3] rpy                     # degrees, extrinsic fixed-axis XYZ (Rz(yaw)*Ry(pitch)*Rx(roll))
+float64 v                          # m/s; 0 selects node default (0.01 m/s)
+float64 angular_velocity           # degrees/s; 0 selects node default (3 degrees/s)
+---
+bool success
+string error_code
+string message
+bool stopped                       # fresh controller terminal + standstill confirmation
+float64 position_error_m
+float64 orientation_error_deg
+---
+string stage
+string message
+float64[3] actual_xyz               # metres, from measured joints and live URDF
+float64[3] actual_rpy               # degrees in frame_id
+float64 progress                   # command timeline fraction [0,1], not measured accuracy
+uint64 sequence
