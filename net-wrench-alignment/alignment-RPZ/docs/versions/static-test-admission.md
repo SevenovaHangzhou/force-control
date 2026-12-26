@@ -21,13 +21,15 @@ Both arm template families use this flag for the RPZ workflow. The 20 mm/s and
 same admission behavior. `input_switch.enabled_on_start` remains false, so the
 configuration change does not start motion by itself.
 
-The adapter still requires the normal data gates. `la77.net.v1` must be
-current, `net_valid`, `zero_valid`, `data_fresh`, `tool_model_matched` and
-`pose_verified` must be true, the session zero and source sample must be fresh,
-the A10 calibration and model hashes must match, and there must be one
-net-wrench publisher. If any gate fails the adapter remains blocked. This
-change does not remove model, timestamp, zero-bias, source validity, publisher
-uniqueness, or safety checks.
+The adapter still requires the hard data gates. `la77.net.v1` must be current,
+`net_valid`, `zero_valid`, `data_fresh`, `tool_model_matched` and source
+validity must be true, the session zero and source sample must be fresh, the
+A10 calibration and model hashes must match, and there must be one net-wrench
+publisher. `pose_verified`, `coverage_supported`, `algorithm_qualified` and
+`closed_loop_eligible` remain visible diagnostics, but they are not mandatory
+for this explicitly selected low-speed static RPZ mode. If any hard gate fails
+the adapter remains blocked. This change does not remove model, timestamp,
+zero-bias, source validity, publisher uniqueness, or safety checks.
 
 To roll back, set `static_rpz_closed_loop` to `false` in the selected runtime
 configuration or deploy a template from before this change. The unit contract

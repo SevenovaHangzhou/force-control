@@ -158,16 +158,21 @@ class AdmittanceNode(Node):
 
     def on_flag(self, side, flag, msg):
         self.r6_flags[side, flag] = (msg.data, self.get_clock().now().nanoseconds)
-        if not msg.data and self.input_enabled:
+        # Static RPZ admission treats coverage as an advisory diagnostic.  Source
+        # validity remains hard, while pose/coverage and dynamic qualification are
+        # deliberately outside this low-speed seating gate.
+        hard_flag = flag == 'source_valid' or not self.static_rpz_closed_loop
+        if not msg.data and self.input_enabled and hard_flag:
             self.invalidate(side, 'R6_' + flag.upper())
 
     def ready_r6(self, side, now):
         q = self.quality.get(side)
+        required_flags = ('source_valid',) if self.static_rpz_closed_loop else ('source_valid', 'coverage_supported')
         return bool(q and q[1] and 0 <= now-q[0] <= self.config['quality_timeout_s']*1e9
                     and 0 <= now-q[2][0] < TTL_NS
                     and all(ok and 0 <= now-t <= 350_000_000 for ok,t in
                             (self.r6_flags.get((side,f), (False,0))
-                             for f in ('source_valid','coverage_supported'))))
+                             for f in required_flags)))
 
     def on_quality(self, side, msg):
         try:

@@ -95,3 +95,11 @@ RPZ 适配器新增显式 `admission.static_rpz_closed_loop`。开启后，已�
 十吸嘴顶吸的碰撞核验起点，命中模板后仍要求现场做模型、净空、限位、奇异性、
 气管和线缆快速检查。未命中时明确返回完整在线碰撞检查要求，不通过修改阈值
 放行。[离线模板与现场检查](docs/offline-path-template-and-runtime-check.md)
+## Unreleased
+
+- Low-speed static RPZ admission no longer requires `pose_verified`,
+  `coverage_supported`, `algorithm_qualified`, or `closed_loop_eligible`.
+- `source_valid`, current net data, session zero, A10 model/calibration identity,
+  freshness, READY state, and unique publisher checks remain hard gates.
+- The diagnostic flags remain unchanged and are not promoted by this rule.
+

@@ -60,7 +60,8 @@ class Contract(unittest.TestCase):
                       source_stamp_ns=str(NOW-100), observation_only='True',
                       model_kind='physical', bias_owner='r6', automatic_tare='True',
                       static_only='True', net_valid='True', zero_valid='True',
-                      data_fresh='True', tool_model_matched='True', pose_verified='True',
+                      data_fresh='True', tool_model_matched='True', pose_verified='False',
+                      coverage_supported='False',
                       algorithm_qualified='False', closed_loop_eligible='False')
         msg = Obj(header=HEADER, status=[row('left', **values)])
         with self.assertRaises(ValueError):

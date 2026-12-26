@@ -45,13 +45,13 @@ def qualify(side, msg, now, model=None, calibration=None,
             raise ValueError("NET_UNKNOWN_VERSION")
         # A physical static profile can be used for the low-speed RPZ seating loop when
         # the deployment explicitly opts into RPZ static admission.  This does not
-        # promote the producer to dynamic closed-loop qualification.  Fresh
-        # data, a valid session zero, the A10 model, and verified pose remain
-        # mandatory in both modes.
-        required = ("net_valid", "zero_valid", "data_fresh", "tool_model_matched",
-                    "pose_verified")
+        # promote the producer to dynamic closed-loop qualification.  In this mode
+        # pose coverage and dynamic qualification are advisory diagnostics.  The
+        # hard gates remain fresh net data, a valid session zero, the A10 model,
+        # READY state, model/calibration identity, and publisher uniqueness.
+        required = ("net_valid", "zero_valid", "data_fresh", "tool_model_matched")
         if not (static_rpz_closed_loop and static_only):
-            required += ("algorithm_qualified", "closed_loop_eligible")
+            required += ("pose_verified", "algorithm_qualified", "closed_loop_eligible")
         for key in required:
             if data.get(key) != "True":
                 raise ValueError("NET_NOT_READY:" + key)
@@ -76,8 +76,11 @@ def qualify(side, msg, now, model=None, calibration=None,
         sample = int(data["source_stamp_ns"])
         if not zero <= sample <= stamp or stamp-sample > int(data["max_sample_age_ns"]):
             raise ValueError("NET_STALE_AT_SOURCE")
+    source_gate = data["source_valid"] == "True"
+    coverage_gate = data["coverage_supported"] == "True"
     if not (row.level in (b'\x00', 0) and data["tool_version"] == "A10"
-            and data["source_valid"] == data["coverage_supported"] == "True"
+            and source_gate
+            and (coverage_gate or (static_rpz_closed_loop and static_only))
             and data["calibration_id"] and int(data["writer_pid"]) > 0
             and 0 < zero <= stamp and now-zero < TTL_NS
             and len(data["runtime_model_sha256"]) == 64
