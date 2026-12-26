@@ -10,4 +10,4 @@ test -f "$CONFIG" || { echo "配置文件不存在: $CONFIG" >&2; exit 2; }
 source /opt/ros/humble/setup.bash
 if [ -n "$COLCON_WS" ] && [ -f "$COLCON_WS/install/setup.bash" ]; then source "$COLCON_WS/install/setup.bash"; fi
 if [ -n "$COLCON_INSTALL" ] && [ -f "$COLCON_INSTALL/setup.bash" ]; then source "$COLCON_INSTALL/setup.bash"; fi
-exec ros2 run robot_cartesian_motion cartesian_motion_node --ros-args --params-file "$CONFIG"
+exec "$ROOT/scripts/run_on_cpu.sh" ros2 run robot_cartesian_motion cartesian_motion_node --ros-args --params-file "$CONFIG"

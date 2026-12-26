@@ -51,5 +51,6 @@ Rolling 参数来自运行中的 controller_manager，节点不接受旧的单�
     source install/setup.bash
     bash scripts/start_cartesian_node.sh /绝对路径/cartesian-motion.yaml
 
-启动脚本只启动本节点。它不会修改生产基线。实机联调前需要由现场确认 Rolling 已经激活、
-机械臂已经使能、急停可用并且空间清空。
+启动脚本只启动本节点，默认通过 `run_on_cpu.sh` 将节点进程绑定到 CPU 27。它不会修改生产基线。
+如果部署机的 CPU 编号不同，可设置 `FORCE_CONTROL_CPU` 覆盖。实机联调前需要由现场确认 Rolling
+已经激活、机械臂已经使能、急停可用并且空间清空。

@@ -10,7 +10,8 @@
 ## 启动
 
 需要先 source ROS 2 和已经构建的本地 ROS workspace。YOMK_PYTHONPATH 指向匹配的 YomkServerPy
-安装目录。启动脚本只启动本地进程，不切换控制模式，不使能，不复位，也不发送目标。
+安装目录。启动脚本只启动本地进程，默认将网页网关进程绑定到 CPU 27。不切换控制模式，不使能，不复位，也不发送目标。
+如需使用其他 CPU，启动前设置 `FORCE_CONTROL_CPU`。
 
     cd /path/to/force-control
     source /opt/ros/humble/setup.bash

@@ -8,5 +8,6 @@
 - 网页为左右 TCP 分别绘制亮光轨迹。
 - 增加只读 `/cartesian_motion/reach` 服务，TCP XYZ 限幅在运动停止后刷新。
 - 增加 `MoveDualCartesian` 双线程规划入口，统一合并 15 轴 Rolling 窗口并复核双臂碰撞。
+- 节点和网页启动脚本统一通过 `taskset` 绑定 CPU 27，CPU 不可用时拒绝启动。
 - 本地离线规划测试 86 项通过，ROS Action 测试 2 项通过，网页控制权互斥通过。
 - 未部署工控机，未进行实机运动验收。

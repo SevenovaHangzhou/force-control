@@ -9,4 +9,4 @@ if [ -z "$YOMK_PYTHONPATH" ]; then
   exit 2
 fi
 export PYTHONPATH="$ROOT/robot_cartesian_motion:$ROOT/../web_tool:$YOMK_PYTHONPATH:$PYTHONPATH"
-exec python3 "$ROOT/../web_tool/server.py" "$@"
+exec "$ROOT/scripts/run_on_cpu.sh" python3 "$ROOT/../web_tool/server.py" "$@"
