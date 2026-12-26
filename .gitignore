@@ -9,3 +9,7 @@ log/
 
 # Derived from deployed visual meshes.
 /web_tool/public/display/
+
+# Per-installation launcher settings and integrity manifest.
+/script/site.conf
+/script/SHA256SUMS
