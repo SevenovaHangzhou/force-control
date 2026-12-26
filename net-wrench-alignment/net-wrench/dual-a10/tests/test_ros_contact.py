@@ -77,10 +77,10 @@ class ContactGraph(unittest.TestCase):
 
     def test_direction_defaults_and_threshold_update(self):
         self.settings = {}
-        self.forces = {'left': (0.,0.,-9.), 'right': (0.,0.,9.)}
+        self.forces = {'left': (0.,0.,-11.), 'right': (0.,0.,11.)}
         self.start()
-        self.assertEqual(self.detector.config['side_threshold_n'],8.)
-        self.assertEqual(self.detector.config['top_threshold_n'],8.)
+        self.assertEqual(self.detector.config['side_threshold_n'],10.)
+        self.assertEqual(self.detector.config['top_threshold_n'],10.)
         self.set_motion(**{RUNNING: True})
         self.fx.spin(.55)
         self.check_status(True, False)
@@ -113,7 +113,7 @@ class ContactGraph(unittest.TestCase):
         self.fx.spin(.4)
         self.check_status(False, False)
         n = len(self.status)
-        self.forces = {'left': (5.,0.,0.), 'right': (0.,0.,-9.)}
+        self.forces = {'left': (5.,0.,0.), 'right': (0.,0.,-11.)}
         self.fx.spin(.16)
         self.assertGreater(len(self.status), n+2)
         self.check_status(True, True)
@@ -148,7 +148,7 @@ class ContactGraph(unittest.TestCase):
         self.assertTrue(self.values['left'][-1])
         self.assertFalse(self.values['right'][-1])
         self.check_status(True, False)
-        self.forces['right'] = (0.,0.,-9.)
+        self.forces['right'] = (0.,0.,-11.)
         self.fx.spin(.18)
         self.assertTrue(self.values['right'][-1])
         self.assertEqual(key, self.detector.lease.key)
@@ -191,7 +191,7 @@ class ContactGraph(unittest.TestCase):
 
     def test_mode_threshold_and_both(self):
         self.set_motion(**{RUNNING:True},active_arm='both',suction_mode='top_suction')
-        self.forces['left']=(0.,0.,9.)
+        self.forces['left']=(0.,0.,11.)
         self.start(arm_parameter='active_arm',mode_parameter='suction_mode')
         self.fx.spin(.36)
         self.assertEqual(self.server.active,{'left','right'})

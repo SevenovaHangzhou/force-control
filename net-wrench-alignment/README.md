@@ -14,7 +14,7 @@
 
 [可选 C++ 共进程入口](native/README.md)：双腕共享采集，同帧净力、位姿和 RPZ 建议在同进程生成。当前为隔离验证版本。
 
-[独立净力节点](net-wrench/dual-a10/) · [RPZ 导纳贴合](alignment-RPZ/) · [源码地图](#source-map) · [接口与验收](#compatibility)
+[独立净力节点](net-wrench/dual-a10/) · [静态质量门限](net-wrench/dual-a10/static-quality.yaml) · [RPZ 导纳贴合](alignment-RPZ/) · [源码地图](#source-map) · [接口与验收](#compatibility)
 
 一套仓库维护同一条感知链。r6 只发布净力和诊断，不接管运动。各业务独立订阅，无需为每个应用另启补偿进程。
 
@@ -54,6 +54,7 @@ flowchart TD
 ## 接口与验收
 
 - `/la77_net_wrench/{side}/external_wrench` 为 WrenchStamped，BEST_EFFORT，深度 8。按侧使用 `left_ft_sensor_link` 或 `right_ft_sensor_link`，保留源时间，单位 N 和 N·m。伴随同侧 `source_valid` 和 `coverage_supported`。共享 `/la77_net_wrench/diagnostics` 按侧名和序列号区分。
-- r6 独占重力与零偏扣除。预热后空载静止、无接触时取得本次零偏，整轮固定，90 分钟过期。贴合只检查预接触 0.2 s 滑窗，原始均值用于统计，不再减一次。旧 C++ 节点缺少 `bias_owner=r6` 时执行桥拒绝建议。
+- r6 独占重力与零偏扣除。预热后空载静止、无接触时取得本次零偏，整轮固定，90 分钟过期。贴合只检查预接触 0.2 s 滑窗，首触观察门限为 10 N，保持窗为 11–19 N，轴向保护上限为 35 N。原始均值用于统计，不再减一次。旧 C++ 节点缺少 `bias_owner=r6` 时执行桥拒绝建议。
+- 静态质量门限单独登记为 X/Y 预警 12 N、Z 预警 10 N、暂停 16 N，见 [static-quality.yaml](net-wrench/dual-a10/static-quality.yaml)。这些值不替代 RPZ 首触、贴合或吸附判据。
 - 双侧十吸嘴。传感器原点到 tool0 为 117.2 mm。贴合参考点暂沿用原模板 142.7 mm，距 tool0 为 25.5 mm。此处为几何假设，须按实物核实，不能代替压缩量测量。
 - 2026-12-15 开发版已做离线配置与接口校验。上机前按 [应用接入说明](alignment-RPZ/运控接入接口.md) 重建节点，并验证诊断、反馈同时间戳配对、重复发布与断流处理、当前轴序及停稳交权。历史 r2.4 的现场结果独立保留。

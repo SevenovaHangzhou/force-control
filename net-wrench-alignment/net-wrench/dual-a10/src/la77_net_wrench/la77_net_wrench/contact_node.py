@@ -23,7 +23,7 @@ class ContactDetector(Node):
         super().__init__('la77_contact_detector', **kwargs)
         defaults = dict(motion_node='/alfa_curobo_motion', arm_parameter='', mode_parameter='',
                         arm='both', mode='auto', invert_force_direction=True,
-                        side_threshold_n=8., top_threshold_n=8., direction_check=True,
+                        side_threshold_n=10., top_threshold_n=10., direction_check=True,
                         filter_window_ms=40., contact_confirm_ms=50.,
                         motion_poll_s=.1, motion_timeout_s=.35, service_timeout_s=.5,
                         wrench_timeout_s=.03, valid_timeout_s=.35, publish_hz=50.,

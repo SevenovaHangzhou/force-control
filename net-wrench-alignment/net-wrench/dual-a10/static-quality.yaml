@@ -1,0 +1,44 @@
+schema: la77.net.static-quality.v1
+description: >-
+  Static net-wrench quality gates for the dual A10 node. These gates are
+  diagnostic/acceptance thresholds. They are not RPZ contact thresholds and
+  never authorize motion or vacuum.
+sensor_full_scale_N:
+  x: 2000.0
+  y: 2000.0
+  z: 1000.0
+creep_fraction: 0.01
+creep_equivalent_N:
+  x: 20.0
+  y: 20.0
+  z: 10.0
+gates:
+  # Net-node stable-quality reference. RPZ runtime still uses its own
+  # standard 13--17 N seating window below.
+  force_stable_lower_N: 12.0
+  force_warning_xy_N: 12.0
+  force_warning_z_N: 10.0
+  force_pause_N: 16.0
+  torque_warning_Nm: null
+  torque_pause_Nm: null
+  note: >-
+    Torque gates remain unchanged because the torque full-scale and accepted
+    creep budget were not supplied in this change request.
+rpz_boundary:
+  precontact_tare_duration_s: 0.2
+  precontact_tare_max_wait_s: 2.0
+  first_touch_N: 10.0
+  standard_seating_min_N: 13.0
+  standard_seating_max_N: 17.0
+  hold_min_N: 11.0
+  hold_max_N: 19.0
+  axial_protection_max_N: 35.0
+  source: alignment-RPZ/runtime/la77-rpz-direct.GPHEwAB5
+separation:
+  raw_wrench_topic: /la77_net_wrench/{side}/raw_wrench
+  net_wrench_topic: /la77_net_wrench/{side}/external_wrench
+  contact_status_topic: /motion/contact/status
+  rule: >-
+    The net node publishes compensated force continuously. RPZ owns its
+    precontact tare and contact/seat state machine. Downstream must not
+    subtract gravity or the RPZ tare a second time.

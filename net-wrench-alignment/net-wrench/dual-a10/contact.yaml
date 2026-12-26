@@ -8,8 +8,10 @@
     arm: "both"
     mode: "auto"  # each wrist independently, in base_footprint
     invert_force_direction: true  # top reaction is +Z in base_footprint
-    side_threshold_n: 8.0
-    top_threshold_n: 8.0
+    # RPZ first-touch observation threshold. Static quality gates are in
+    # static-quality.yaml and are intentionally separate.
+    side_threshold_n: 10.0
+    top_threshold_n: 10.0
     direction_check: true  # wrist compression requires -Fz > hypot(Fx, Fy)
     filter_window_ms: 40.0
     contact_confirm_ms: 50.0

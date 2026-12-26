@@ -8,6 +8,8 @@
 
 [末端贴合判断节点](CONTACT.md) · [侧吸和顶吸阈值配置](contact.yaml) · [独立启动入口](start-contact.sh)
 
+[静态质量门限与 RPZ 参数边界](static-quality.yaml) · 静态净力质量门限和 RPZ 首触/贴合门限分开维护，避免把漂移预警误当成接触判据。
+
 [D 与物理模型的统一接入规则](../../alignment-RPZ/docs/versions/d-a10-contract.md)。默认 C++ 启动采零模式复核通过后常驻发布。多客户端直接订阅。旧按需接口见 [STREAMING](STREAMING.md)。
 
 [修改 stream.json](stream.json) 的 `strategy` 支持 `profile`、`D` 和 `short_window`。生产默认使用 `profile`，D 只有在显式指定配置文件时才启用。重启独立净力服务生效。见 [策略说明](STREAMING.md#d)。

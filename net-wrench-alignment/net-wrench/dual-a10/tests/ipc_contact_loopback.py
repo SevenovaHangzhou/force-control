@@ -125,7 +125,7 @@ def run(root, profile, binary, tmp, review=None):
     # Historical profile is used solely to synthesize raw counts for this file.
     contact = yaml.safe_load((root / "contact.yaml").read_text())
     cfg = contact["/la77_contact_detector"]["ros__parameters"]
-    assert cfg["side_threshold_n"] == cfg["top_threshold_n"] == 8.0
+    assert cfg["side_threshold_n"] == cfg["top_threshold_n"] == 10.0
     assert cfg["arm"] == "both" and cfg["mode"] == "auto" and cfg["direction_check"]
     assert (
         cfg["motion_node"] == "/alfa_curobo_motion" and cfg["status_topic"] == "/motion/contact/status"
@@ -211,7 +211,7 @@ def run(root, profile, binary, tmp, review=None):
         args.extend(["-p", key + ":=" + str(value)])
     try:
         force("left", 0, 9)
-        force("right", 0, -9)
+        force("right", 0, -11)
         timer = motion.create_timer(0.001, lambda: writer.emit(time.time_ns(), freeze))
         spin(0.3)
         if motion.count_publishers(cfg["status_topic"]) or motion.count_publishers(
@@ -317,11 +317,11 @@ def run(root, profile, binary, tmp, review=None):
         check((False, True))
         first = next(t for t, s in statuses if state(s) == (False, True))
         print("IDLE -> ON: first valid ms", round(1000 * (first - start), 2))
-        force("left", 0, -9)
+        force("left", 0, -11)
         force("right", 14, -2)
         spin(0.23)
         check((True, False))
-        force("right", 0, -9)
+        force("right", 0, -11)
         spin(0.22)
         check((True, True))
         count = len(statuses)
@@ -359,7 +359,7 @@ def run(root, profile, binary, tmp, review=None):
         spin(1.1)
         assert len(statuses) == size and leases() == [0, 0]
         print("OFF: clear ms", round(delay, 2), "idle leases", leases(), "silence OK")
-        force("left", 0, -9)
+        force("left", 0, -11)
         gate(True)
         spin(0.5)
         check((True, False))

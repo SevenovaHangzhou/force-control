@@ -20,7 +20,7 @@ def main():
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / 'synthetic.yaml'
             cfg = yaml.safe_load((Path(__file__).resolve().parents[1]/'contact.yaml').read_text())
-            graph.forces['right'] = (0.,0.,-9.)
+            graph.forces['right'] = (0.,0.,-11.)
             path.write_text(yaml.safe_dump(cfg))
             binary = Path(os.environ['LA77_BUILD_ROOT'])/'install/la77_net_wrench/lib/la77_net_wrench/contact_detector'
             task = subprocess.Popen([str(binary),'--ros-args','--params-file',str(path)])

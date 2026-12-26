@@ -65,7 +65,7 @@ right_stamp_ns: 1797598530125000000
 判断节点通过 `/la77_net_wrench/acquire`、`/la77_net_wrench/renew`、`/la77_net_wrench/release` 管理双臂数据流。默认订阅 `/la77_net_wrench/{side}/` 下的 `force_base`（`geometry_msgs/msg/Vector3Stamped`）、`external_wrench`（`geometry_msgs/msg/WrenchStamped`）和 `source_valid`（`std_msgs/msg/Bool`）。`{side}` 为 `left` 或 `right`。
 
 - 同侧基座和腕部净力按相同采样时间配对，各分量取最近 40 ms 均值。在 `base_footprint` 下，反作用力满足 `Fz > hypot(Fx,Fy)` 时选顶吸，其余选侧吸。
-- **侧吸和顶吸均设为 8 N**。在 `{side}_ft_sensor_link` 下，`hypot(Fx,Fy,Fz) > 8 N` 且 `-Fz > hypot(Fx,Fy)` 连续满足 50 ms，该臂才报告成功。等于边界不通过。力矩不参与。
+- **侧吸和顶吸均设为 10 N**。在 `{side}_ft_sensor_link` 下，`hypot(Fx,Fy,Fz) > 10 N` 且 `-Fz > hypot(Fx,Fy)` 连续满足 50 ms，该臂才报告成功。等于边界不通过。力矩不参与。
 - 窗口未满时该侧无效，等待持续确认时有效但未成功。重复时间戳不能延长确认时间。从首个有效配对样本到首次成功至少约 90 ms，另计参数读取、租约及发布延迟。
 - 判断节点默认拒绝超过 30 ms 的净力样本。同侧有效标志超时为 350 ms，运控参数超时为 350 ms。这些是判断节点的输入时限。运控侧的状态接收超时需单独约定。
 - **同向碰撞也可能满足贴合条件。** 该判据不能确认吸盘完全贴平或真空吸附已建立。运控结合任务状态决定后续动作。判断节点不下发运动或吸附命令。
@@ -75,7 +75,7 @@ right_stamp_ns: 1797598530125000000
 | 责任方 | 待确认项 |
 |---|---|
 | 运控 | 核对 `/alfa_curobo_motion` 已声明布尔参数 `end_Cartesian_motion_is_running`，确认状态接收超时及失联处理 |
-| 力控 | 核对 `contact.yaml` 中两项阈值均为 8.0 N，`direction_check: true`，受压时腕部净力以负 Z 为主 |
+| 力控 | 核对 `contact.yaml` 中两项阈值均为 10.0 N，`direction_check: true`，受压时腕部净力以负 Z 为主 |
 | 双方 | 复核顶压时基座反力朝上，默认 `invert_force_direction: true` 仅影响模式选择。确认使用同一 ROS 域及更新后的消息包。当前判断节点启动脚本使用 `ROS_DOMAIN_ID=77` |
 
 在已加载 ROS 2 和接口包的同域终端中，可用以下命令只读核对。状态话题在空闲时静默。

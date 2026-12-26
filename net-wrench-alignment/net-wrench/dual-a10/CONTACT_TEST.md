@@ -17,7 +17,7 @@ python3 -B tools/review_session_zero.py "$A10_PROFILE" "$RUNTIME_URDF" "$OUTPUT_
 
 加载已构建版本后，用 `python3 -B tests/replay_startup_zero.py "$A10_PROFILE" "$REVIEW_FOLDER"` 离线复算历史静止记录。这一步不读取现场共享内存。下方 `startup_zero_smoke.py` 检查延迟上线、采零前禁止申请、同源断流恢复、旧租约作废和换源重新采零。
 
-在已构建的 dual-a10 目录中，指定安装前缀的父目录和仅用于测试的双腕 A10 模型目录。回环使用临时合成共享内存及 `contact.yaml` 中的 8 N 双阈值、40 ms 均值和 50 ms 确认。检查运控空闲订阅、净力租约、压向、反向、横向、左右臂结果、单腕断流、接收超时、停止释放和重新触发。仅在独占的本机测试域运行。
+在已构建的 dual-a10 目录中，指定安装前缀的父目录和仅用于测试的双腕 A10 模型目录。回环使用临时合成共享内存及 `contact.yaml` 中的 10 N 双阈值、40 ms 均值和 50 ms 确认。检查运控空闲订阅、净力租约、压向、反向、横向、左右臂结果、单腕断流、接收超时、停止释放和重新触发。仅在独占的本机测试域运行。
 
 ```bash
 source "$LA77_BUILD_ROOT/install/setup.bash"
@@ -32,4 +32,4 @@ python3 -Bu tests/ipc_contact_loopback.py "$TEST_A10_PROFILE"
 python3 -Bu tests/ipc_contact_loopback.py "$TEST_A10_PROFILE" --review "$REVIEW_FOLDER"
 ```
 
-回放使用 0.5 秒独立记录预热租约，随后按 1 kHz 重放 5 秒复核段。保留传感器计数、原始值和关节数据，更新时间戳以验证实时收发。150 ms 仅用于模拟接收超时。`test_contact_backends.py` 单独用不同阈值 4 N、8 N 验证两种姿态下的模式选择。
+回放使用 0.5 秒独立记录预热租约，随后按 1 kHz 重放 5 秒复核段。保留传感器计数、原始值和关节数据，更新时间戳以验证实时收发。150 ms 仅用于模拟接收超时。`test_contact_backends.py` 单独用不同阈值 4 N、8 N 验证两种姿态下的模式选择。该测试用例的自定义阈值不代表生产配置。
